@@ -43,11 +43,12 @@ public class Downloader extends Worker {
     private static final String TAG = Downloader.class.getSimpleName();
     public static final String PROGRESS = "PROGRESS";
 
-    String assetPackName;
-    AtomicBoolean result = new AtomicBoolean(false);
-    CountDownLatch latch = new CountDownLatch(1);
+    volatile String assetPackName;
+    volatile AtomicBoolean result = new AtomicBoolean(false);
+    volatile CountDownLatch latch = new CountDownLatch(1);
+    volatile AtomicBoolean cleanedUp = new AtomicBoolean(false);
 
-    boolean lastWaitingForWifi = false;
+    volatile boolean lastWaitingForWifi = false;
 
     public Downloader(
             @NonNull Context appContext,
@@ -112,7 +113,7 @@ public class Downloader extends Worker {
             }
 
             lastWaitingForWifi = (status == AssetPackStatus.REQUIRES_USER_CONFIRMATION ||
-                                  status == AssetPackStatus.WAITING_FOR_WIFI);
+                    status == AssetPackStatus.WAITING_FOR_WIFI);
         }
     };
 
@@ -131,7 +132,7 @@ public class Downloader extends Worker {
 
         Notification notification = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setContentTitle("Downloading File")
-                .setSmallIcon(R.drawable.ikona)
+                .setSmallIcon(R.drawable.ic_stat_name)
                 .setOngoing(true)
                 .build();
 
@@ -142,13 +143,19 @@ public class Downloader extends Worker {
         }
     }
 
+    /*
     @NonNull
     @Override
     public ListenableFuture<ForegroundInfo> getForegroundInfoAsync() {
         return Futures.immediateFuture(createForegroundInfo());
     }
+    */
 
     void cleanup(boolean cancelAsset) {
+        if(!cleanedUp.compareAndSet(false, true)) {
+            return; // this returns if cleanedUp was true
+        }
+
         Context applicationContext = getApplicationContext();
         AssetPackManager assetPackManager = AssetPackManagerFactory.getInstance(applicationContext);
         assetPackManager.unregisterListener(stateUpdateListener);
@@ -161,6 +168,16 @@ public class Downloader extends Worker {
     @Override
     public Result doWork() {
         App.downloaderJustFinished = false;   // set to false initially
+
+        ForegroundInfo foregroundInfo = createForegroundInfo();
+        try {
+            ListenableFuture<Void> foregroundFuture;
+            foregroundFuture = setForegroundAsync(foregroundInfo);
+            foregroundFuture.get();
+        } catch (Exception e) {
+            App.downloaderJustFinished = true;
+            return Result.failure();
+        }
 
         Context applicationContext = getApplicationContext();
         AssetPackManager assetPackManager = AssetPackManagerFactory.getInstance(applicationContext);

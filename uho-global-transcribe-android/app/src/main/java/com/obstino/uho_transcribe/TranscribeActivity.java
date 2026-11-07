@@ -230,7 +230,7 @@ public class TranscribeActivity extends AppCompatActivity {
                 //incFullText = text;
                 parseNewText(incFullText, getSpeechColor(), changedFontUpdate);
                 changedFontUpdate = false;
-                Log.i("UHO_Transcribe", "parseNewText");
+                //Log.i("UHO_Transcribe", "parseNewText");
             }
         });
 
@@ -274,7 +274,7 @@ public class TranscribeActivity extends AppCompatActivity {
 
         //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
         float letterIncrement = timeElapsedSeconds * lettersPerSec;
-        Log.i("UHO_Transcribe", "letterIncrement = " + letterIncrement);
+        //Log.i("UHO_Transcribe", "letterIncrement = " + letterIncrement);
 
         endIndex += letterIncrement;
 
@@ -288,8 +288,8 @@ public class TranscribeActivity extends AppCompatActivity {
         if (endIndex >= (float)prevLen) {
             prevLen = newLen;
         }
-        Log.i("UHO_Transcribe", "endIndex = " + endIndex);
-        Log.i("UHO_Transcribe", "prevLen=" + prevLen + "  newLen=" + newLen);
+        //Log.i("UHO_Transcribe", "endIndex = " + endIndex);
+        //Log.i("UHO_Transcribe", "prevLen=" + prevLen + "  newLen=" + newLen);
         
         endIndex = Math.clamp(endIndex, 0.0f, (float)newLen);
 
@@ -575,7 +575,7 @@ public class TranscribeActivity extends AppCompatActivity {
             float decreaseScaleUpdate = 0.85f;//0.8f;
 
             public void precisionOnScale(float scale) {
-                Log.i("UHO_Captions", String.format("Scale factor %.5f detected", scale));
+                Log.i("UHO_Transcribe", String.format("Scale factor %.5f detected", scale));
 
                 scaleAtUpdateFont = scaleAtUpdateFont * scale;
                 if(scaleAtUpdateFont >= increaseScaleUpdate) {
@@ -595,6 +595,8 @@ public class TranscribeActivity extends AppCompatActivity {
                 }
             }
         });
+
+        webview.loadUrl("about:blank"); // CRUCIAL, without this it may not work
 
         webview.post(new Runnable() {
             @Override

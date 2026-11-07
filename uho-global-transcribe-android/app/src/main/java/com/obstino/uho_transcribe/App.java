@@ -20,8 +20,9 @@ public class App extends Application {
     //public static final String CHANNEL_ID = "uhoServiceChannel";
     //static Handler handler = new Handler();
 
-    private AssetManager globalAssetManager;
-    static public boolean downloaderJustFinished = false;
+    volatile private AssetManager globalAssetManager;
+    volatile static public boolean downloaderJustFinished = false;
+    volatile static public boolean viewModelFinished = true;
 
     // Used to load the 'uho' library on application startup.
     static {

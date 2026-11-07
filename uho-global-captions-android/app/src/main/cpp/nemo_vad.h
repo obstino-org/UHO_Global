@@ -90,6 +90,16 @@ public:
 		return hasSpeech;
 	}
 
+	float softmax(float x0, float x1) {	// softmax for numerical stability
+		float maxVal = std::max(x0, x1);
+
+		float e0 = std::exp(x0 - maxVal);
+		float e1 = std::exp(x1 - maxVal);
+		float sum = e0 + e1;
+
+		return (e1 / sum);
+	}
+
 	vector<bool> forward(vector<float> chunk, bool streaming=true) {
 		// return 1.0;	// <-- for testing only
 		vector<float> normAudio;
@@ -136,7 +146,8 @@ public:
 		vector<bool> vadOut;
 		int numOutputs = (int)outShape[1];
 		for (int i = 0; i < numOutputs; i++) {
-			float p = exp(logits[i * 2 + 1]) / (exp(logits[i * 2 + 0]) + exp(logits[i * 2 + 1]));
+			//float p = exp(logits[i * 2 + 1]) / (exp(logits[i * 2 + 0]) + exp(logits[i * 2 + 1]));
+			float p = softmax(logits[i * 2 + 0], logits[i * 2 + 1]);
             // __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "P_speech = %.2f", p);
             bool tmpOut = (p > 0.5f); //(logits[i * 2 + 0] < logits[i * 2 + 1]);
 			vadOut.push_back(tmpOut);

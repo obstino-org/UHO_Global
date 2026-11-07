@@ -37,6 +37,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ClearTaskActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".MainService"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"

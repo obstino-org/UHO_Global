@@ -31,6 +31,7 @@ import androidx.work.WorkManager;
 import androidx.appcompat.app.AlertDialog;
 
 import android.Manifest;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -39,6 +40,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -56,6 +58,7 @@ import android.util.Log;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
+import android.view.accessibility.AccessibilityManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
@@ -476,7 +479,7 @@ public class MainActivity extends AppCompatActivity {
         if(!requestingAllPermissions) {
             Log.i("UHO_Captions", "[onResume] requestingAllPermissions is false");
             // code which basically updates Start/Stop button text
-            if (!isAccessibilityServiceRunning()) {
+            if (!isAccessibilityServiceRunning(getApplicationContext(), MainService.class) || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
                 Log.i("UHO_Captions", "[onResume] calling praseMessage(MSG_STOPPED)");
                 myBroadcastReceiver.parseMessage(MSG_STOPPED);
             }
@@ -755,7 +758,6 @@ public class MainActivity extends AppCompatActivity {
         OneTimeWorkRequest workRequest = new OneTimeWorkRequest.Builder(Downloader.class)
                 .setInputData(inputData)
                 .addTag(uniqueWorkTag)
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                 .build();
 
         workManager.enqueueUniqueWork(uniqueWorkName, ExistingWorkPolicy.REPLACE, workRequest);
@@ -1017,7 +1019,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     void onStartButtonPressed() {
-        if(!isAccessibilityServiceRunning())
+        if(!isAccessibilityServiceRunning(getApplicationContext(), MainService.class) || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
             myBroadcastReceiver.parseMessage(MSG_CAN_INITSTART);
         else
             sendBroadcastMessage(MainActivity.MSG_CAN_INITSTART);
@@ -1028,49 +1030,45 @@ public class MainActivity extends AppCompatActivity {
         super.onDestroy();
     }
 
-    /*
-     ** Based on {@link com.android.settingslib.accessibility.AccessibilityUtils#getEnabledServicesFromSettings(Context,int)}
-     ** @see <a href="https://github.com/android/platform_frameworks_base/blob/d48e0d44f6676de6fd54fd8a017332edd6a9f096/packages/SettingsLib/src/com/android/settingslib/accessibility/AccessibilityUtils.java#L55">AccessibilityUtils</a>
-     */
-    public boolean isAccessibilityServiceEnabled() {
-        Context context = getApplicationContext();
-        Class<?> accessibilityService = MainService.class;
+    /*public static boolean isAccessibilityServiceRunning() {
+        return (MainService.serviceInstance != null);
+    }*/
 
-        ComponentName expectedComponentName = new ComponentName(context, accessibilityService);
+    // based on source (renamed function): https://github.com/aosp-mirror/platform_frameworks_base/blob/main/core/java/com/android/internal/accessibility/util/AccessibilityUtils.java
+    public static boolean isAccessibilityServiceRunning(Context context, Class<?> serviceClass) {
+        ComponentName expectedComponent = new ComponentName(context, serviceClass);
 
-        String enabledServicesSetting = Settings.Secure.getString(context.getContentResolver(),  Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (enabledServicesSetting == null)
-            return false;
+        final AccessibilityManager am = (AccessibilityManager) context.getSystemService(
+                Context.ACCESSIBILITY_SERVICE);
+        final List<AccessibilityServiceInfo> enabledServices =
+                am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK);
 
-        TextUtils.SimpleStringSplitter colonSplitter = new TextUtils.SimpleStringSplitter(':');
-        colonSplitter.setString(enabledServicesSetting);
-
-        while (colonSplitter.hasNext()) {
-            String componentNameString = colonSplitter.next();
-            ComponentName enabledService = ComponentName.unflattenFromString(componentNameString);
-
-            if (enabledService != null && enabledService.equals(expectedComponentName))
-                return true;
+        for (AccessibilityServiceInfo info : enabledServices) {
+            ServiceInfo serviceInfo = info.getResolveInfo().serviceInfo;
+            if (serviceInfo != null) {
+                ComponentName activeComponent = new ComponentName(serviceInfo.packageName, serviceInfo.name);
+                if(activeComponent.equals(expectedComponent)) {
+                    return true;
+                }
+            }
         }
 
         return false;
     }
 
-    public static boolean isAccessibilityServiceRunning() {
-        return (MainService.serviceInstance != null);
-    }
 
     void showEnableAccessibilityService() {
-        if(isAccessibilityServiceRunning()) {
+        if(isAccessibilityServiceRunning(getApplicationContext(), MainService.class) && isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
             Log.i("UHO_Captions", "Accessibility service already enabled");
             helperOnRequestPermissionsResult(REQUEST_PERMISSION_ACCESSIBILITY);
             return;
         }
-
+        // "running==true && enabled==false" will normally NOT occur because we set serviceInstance=null in MainService.java inside onUnbind and onDestroy
+        // "running==false && enabled==true" MIGHT occur in some instances of app force stop -- in such a case it needs to be reenabled in accessibility settings
         String alertMessage;
-        if(!isAccessibilityServiceEnabled())
+        if(!isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
             alertMessage = "Application UHO needs to be enabled in accessibility settings in order for it to work:<br><br>1) To draw captions over other windows<br>2) To display phone call captions by recording audio<br><b>App NEVER stores or sends audio or captions over internet.</b><br><br>Tap <b>Continue</b> to open settings, find app \"UHO Captions\" and turn it ON.";
-        else
+        else    // this else case occurs when enabled==true and running==false
             alertMessage = "Application UHO has encountered an OS error. Please turn it OFF and back ON in accessibility settings.";
 
         Spanned spannedAlertMessage = Html.fromHtml(alertMessage, FROM_HTML_MODE_LEGACY);
@@ -1117,7 +1115,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void sendBroadcastMessage(int msg) {
-        if(!isAccessibilityServiceRunning()) {
+        if(!isAccessibilityServiceRunning(getApplicationContext(), MainService.class) || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
             Log.i("UHO_Captions", "[sendBroadcastMessage] accessibility service not enabled, returning");
             return;
         }
@@ -1194,7 +1192,8 @@ public class MainActivity extends AppCompatActivity {
                     break;
 
                 case MSG_CAN_INITSTART:
-                    runSpeechRecognitionCheckPermissions();
+                    if(!requestingAllPermissions)
+                        runSpeechRecognitionCheckPermissions();
                     break;
 
                 case MSG_CAN_INITSTOP:
@@ -1218,7 +1217,7 @@ public class MainActivity extends AppCompatActivity {
                     showCellularDialog();
                     break;
                 default:
-                    throw new IllegalStateException("Unexpected value: " + msg);
+                    Log.i("UHO_Captions", "MyBroadcastReceiver got message value: " + msg);
             }
         }
     };
@@ -1294,7 +1293,7 @@ public class MainActivity extends AppCompatActivity {
     void helperOnRequestPermissionsResult(int requestCode) {
         switch (requestCode) { // this is the first we grant
             case REQUEST_PERMISSION_ACCESSIBILITY:
-                if(isAccessibilityServiceRunning())
+                if(isAccessibilityServiceRunning(getApplicationContext(), MainService.class) && isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
                     showEnableMicrophone();
                 else {
                     Log.i("UHO_Captions", "Got REQUEST_PERMISSION_ACCESSIBILITY, but not enabled");
@@ -1496,7 +1495,6 @@ public class MainActivity extends AppCompatActivity {
             setMediaProjectionAndRunService();
         }*/
 
-
         Intent resultData = result.getData();
         int resultCode = result.getResultCode();
 
@@ -1535,5 +1533,30 @@ public class MainActivity extends AppCompatActivity {
 
     void runSpeechRecognitionCheckPermissions() {
         showEnableAll();
+    }
+
+    /*
+     ** Based on {@link com.android.settingslib.accessibility.AccessibilityUtils#getEnabledServicesFromSettings(Context,int)}
+     ** @see <a href="https://github.com/android/platform_frameworks_base/blob/d48e0d44f6676de6fd54fd8a017332edd6a9f096/packages/SettingsLib/src/com/android/settingslib/accessibility/AccessibilityUtils.java#L55">AccessibilityUtils</a>
+     */
+    public static boolean isAccessibilityServiceEnabled(Context context, Class<?> accessibilityService) {
+        ComponentName expectedComponentName = new ComponentName(context, accessibilityService);
+
+        String enabledServicesSetting = Settings.Secure.getString(context.getContentResolver(),  Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        if (enabledServicesSetting == null)
+            return false;
+
+        TextUtils.SimpleStringSplitter colonSplitter = new TextUtils.SimpleStringSplitter(':');
+        colonSplitter.setString(enabledServicesSetting);
+
+        while (colonSplitter.hasNext()) {
+            String componentNameString = colonSplitter.next();
+            ComponentName enabledService = ComponentName.unflattenFromString(componentNameString);
+
+            if (enabledService != null && enabledService.equals(expectedComponentName))
+                return true;
+        }
+
+        return false;
     }
 }

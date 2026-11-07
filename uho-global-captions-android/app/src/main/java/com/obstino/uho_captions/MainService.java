@@ -67,27 +67,31 @@ import java.util.Objects;
 import java.util.PriorityQueue;
 import java.util.Queue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.locks.ReentrantLock;
 
 public class MainService extends AccessibilityService {
-    static MainService serviceInstance = null;
+    //static MainService serviceInstance = null;
 
-    float layoutDefaultAlpha = 0.8f;   // almost fully visible
+    final float layoutDefaultAlpha = 0.8f;   // almost fully visible
 
     Handler mHandler = new Handler(Looper.getMainLooper());
 
     static final String BROADCAST_EVENT_NAME = "MainServiceBroadcast";
 
-    Thread mainThread;
-    boolean mainThreadStopSignal = false;
-    int handlerQueueCount = 0;
+    private final ReentrantLock lock = new ReentrantLock();
+    volatile boolean fullStop = false;
 
-    View layout;    // overlay layout
-    WindowManager.LayoutParams layoutParams;
+    volatile Thread mainThread;
+    volatile boolean mainThreadStopSignal = false;
+    volatile int handlerQueueCount = 0;
+
+    volatile View layout;    // overlay layout
+    volatile WindowManager.LayoutParams layoutParams;
     final Object layoutLock = new Object();
 
     TextTouchListener textViewTouchListener;
 
-    MediaProjection mediaProjection;
+    volatile MediaProjection mediaProjection;
 
     SharedPreferences prefs;
 
@@ -101,6 +105,38 @@ public class MainService extends AccessibilityService {
 
     boolean mainThreadRunning() {
         return (mainThread != null);
+    }
+
+    void initiateFullStop() {
+        lock.lock();
+        try {
+            if (fullStop)
+                return;
+            fullStop = true;
+        } finally {
+            lock.unlock();
+        }
+
+        Log.i("UHO_Captions", "waiting for java thread to finish");
+
+        Thread t = mainThread;
+        if(t != null) {
+            mainThreadStopSignal = true;
+            try {
+                t.join();
+            } catch (Exception e) {
+                //throw new RuntimeException(e);
+            }
+        }
+
+        Log.i("UHO_Captions", "waiting for C++ looper thread to finish");
+        nativeFullStop();
+
+        Log.i("UHO_Captions", "clearing from recents and disabling self");
+        Intent intent = new Intent(this, ClearTaskActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        disableSelf();
     }
 
     MainService.MyBroadcastReceiver myBroadcastReceiver = new MainService.MyBroadcastReceiver();
@@ -120,6 +156,17 @@ public class MainService extends AccessibilityService {
                     // -- if handlerQueueCount > 0, start is already in running, return "can't init start"
                     // -- if handlerQueueCount = 0 and main thread is running, we can safely signalize to stop
                     // -- otherwise, if main thread isn't running, activity can show permission dialogs and start
+
+                    lock.lock();
+                    try {
+                        if (fullStop) {
+                            sendMainActivityBroadcastMessage(MainActivity.MSG_CANT_INITSTART);
+                            break;
+                        }
+                    } finally {
+                        lock.unlock();
+                    }
+
                     switch(getSpeechRecognitionState()) {
                         case waitstart:
                             sendMainActivityBroadcastMessage(MainActivity.MSG_CANT_INITSTART);
@@ -163,7 +210,13 @@ public class MainService extends AccessibilityService {
 
                     if(recognitionState == SpeechRecognitionState.started) {
                         Log.i("UHO_Captions", "[MainService:MyBroadcastReceiver:parseMessage] setting mainThreadStopSignal to true");
-                        mainThreadStopSignal = true;    // TODO race condition check
+                        lock.lock();
+                        try {
+                            if (!fullStop)
+                                mainThreadStopSignal = true;
+                        } finally {
+                            lock.unlock();
+                        }
                         break;
                     }
 
@@ -191,23 +244,30 @@ public class MainService extends AccessibilityService {
                     mHandler.postDelayed(new Runnable() {
                         @Override
                         public void run() {
-                            // getMediaProjection can be called only after startForeground AND after user allowed MP
-                            // (otherwise we get an exception)
-                            Intent data = intent.getParcelableExtra("data");
-                            MediaProjectionManager mediaProjectionManager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-                            mediaProjection = mediaProjectionManager.getMediaProjection(resultCode, data);
+                            lock.lock();
+                            try {
+                                if (fullStop)
+                                    return;
+                                // getMediaProjection can be called only after startForeground AND after user allowed MP
+                                // (otherwise we get an exception)
+                                Intent data = intent.getParcelableExtra("data");
+                                MediaProjectionManager mediaProjectionManager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+                                mediaProjection = mediaProjectionManager.getMediaProjection(resultCode, data);
 
-                            mainThread = new Thread(mainThreadRunnable);
-                            mainThread.start();
-                            handlerQueueCount--;
-                            Log.i("UHO_Captions", "Starting main thread inside MainService");
+                                Log.i("UHO_Captions", "Starting main thread inside MainService");
+                                mainThread = new Thread(mainThreadRunnable);
+                                mainThread.start();
+                            } finally {
+                                lock.unlock();
+                                handlerQueueCount--;
+                            }
                         }
                     }, 1000);
                     break;
                 case MainActivity.MSG_FORCESTOP:
                     Log.i("UHO_Captions", "Calling disableSelf from MainService upon user request");
 
-                    synchronized (layoutLock) {
+                    /*synchronized (layoutLock) {
                         if (layout != null) {
                             WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
                             TextView textView = layout.findViewById(R.id.textview_transcription);
@@ -216,7 +276,15 @@ public class MainService extends AccessibilityService {
                             layout = null;
                         }
                     }
-                    disableSelf();
+                    disableSelf();*/
+
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            initiateFullStop();
+                        }
+                    }).start();
+
                     break;
             }
         }
@@ -253,7 +321,7 @@ public class MainService extends AccessibilityService {
                 Log.i("UHO_Captions", "[MainService:onStartCommand] ASR *is* active, sending MSG_STARTSTOP to service");
                 Intent broadcastIntent = new Intent(MainService.BROADCAST_EVENT_NAME);
                 broadcastIntent.putExtra("msg", MainActivity.MSG_STARTSTOP);
-                LocalBroadcastManager.getInstance((Context)serviceInstance).sendBroadcast(broadcastIntent);
+                LocalBroadcastManager.getInstance(getApplicationContext()).sendBroadcast(broadcastIntent);
             }
         }
 
@@ -401,7 +469,7 @@ public class MainService extends AccessibilityService {
     // Called the first time we start the service
     @Override
     public void onCreate() {
-        serviceInstance = this;
+        //serviceInstance = this;
 
         //PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
         //PowerManager.WakeLock wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyApp::MyWakelockTag");
@@ -429,6 +497,7 @@ public class MainService extends AccessibilityService {
         Log.i("UHO_Captions", "[MainService.onDestroy]");
         LocalBroadcastManager.getInstance(getApplicationContext())
                 .unregisterReceiver(myBroadcastReceiver);
+        //serviceInstance = null;
     }
 
     @Override
@@ -440,7 +509,7 @@ public class MainService extends AccessibilityService {
                 System.exit(0);
             }
         }, 1000);*/
-
+        //serviceInstance = null;
         return super.onUnbind(intent);
     }
 
@@ -491,11 +560,17 @@ public class MainService extends AccessibilityService {
         Intent intent = new Intent(MainActivity.BROADCAST_EVENT_NAME);
         intent.putExtra("msg", m);
         //intent.setPackage(getPackageName());
-        LocalBroadcastManager.getInstance((Context)serviceInstance).sendBroadcast(intent);
+        LocalBroadcastManager.getInstance((Context)getApplicationContext()).sendBroadcast(intent);
 
-        NotificationManager notificationManager = (NotificationManager)serviceInstance.getSystemService(Context.NOTIFICATION_SERVICE);
+        NotificationManager notificationManager = (NotificationManager)getSystemService(Context.NOTIFICATION_SERVICE);
         if(m == MainActivity.MSG_STOPPED) {
-            notificationManager.notify(1, buildNotification(true));
+            lock.lock();
+            try {
+                if (!fullStop)
+                    notificationManager.notify(1, buildNotification(true));
+            } finally {
+                lock.unlock();
+            }
         } else if(m == MainActivity.MSG_STARTED) {
             notificationManager.notify(1, buildNotification(false));
         }
@@ -504,7 +579,7 @@ public class MainService extends AccessibilityService {
     /*void sendPrintoutBroadcastMessage(String message) {
         Intent intent = new Intent(PrintoutActivity.BROADCAST_EVENT_NAME);
         intent.putExtra("newText", message);
-        //LocalBroadcastManager.getInstance((Context)serviceInstance).sendBroadcast(intent);
+        //LocalBroadcastManager.getInstance((Context)getApplicationContext()).sendBroadcast(intent);
         sendBroadcast(intent);
     }*/
 
@@ -850,7 +925,7 @@ public class MainService extends AccessibilityService {
                 dhPrev = dh;
                 //scaleGestureDetector.onTouchEvent(motionEvent);
                 //onTouchPinch(motionEvent);
-                //Log.i("UHO_Transcribe", String.format("pinchFactor = %.2f", pinchFactor));
+                //Log.i("UHO_Captions", String.format("pinchFactor = %.2f", pinchFactor));
             }
 
 
@@ -1896,6 +1971,7 @@ public class MainService extends AccessibilityService {
                                       boolean experimental
     );
     public native void nativeStopASR();
+    public native void nativeFullStop();
 
     public native void nativeAddNewAudio(float[] audio);
     public native String nativeGetNewText();

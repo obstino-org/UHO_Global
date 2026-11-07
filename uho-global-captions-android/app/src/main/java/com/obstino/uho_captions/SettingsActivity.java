@@ -3,6 +3,7 @@
 
 package com.obstino.uho_captions;
 
+import static com.obstino.uho_captions.MainActivity.isAccessibilityServiceEnabled;
 import static com.obstino.uho_captions.MainActivity.isAccessibilityServiceRunning;
 
 import android.content.BroadcastReceiver;
@@ -149,10 +150,16 @@ public class SettingsActivity extends AppCompatActivity {
                                 "Are you sure that you want to completely shut down the app?\n" +
                                 "In such case it will need to be reenabled in accessibility settings the next time you run it.")
                         .setPositiveButton("Yes", (dialog, which) -> {
-                            Log.i("UHO_Settings", "Full shutdown triggered");
-                            sendBroadcastMessage(MainActivity.MSG_FORCESTOP);
-                            setResult(MainActivity.RESULT_EXIT);
-                            finish();
+                            Log.i("UHO_Captions", "Full shutdown triggered");
+                            if(isAccessibilityServiceRunning(getApplicationContext(), MainService.class) && isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
+                                Log.i("UHO_Captions", "Inside SettingsActivity sending MSG_FORCESTOP");
+                                sendBroadcastMessage(MainActivity.MSG_FORCESTOP);
+                            }
+                            else {
+                                Log.i("UHO_Captions", "Inside SettingsActivity returning RESULT_EXIT");
+                                setResult(MainActivity.RESULT_EXIT);
+                                finish();
+                            }
                         })
                         .setNegativeButton("No", (dialog, which) -> {
                             // Stay in parent activity
@@ -190,9 +197,8 @@ public class SettingsActivity extends AppCompatActivity {
 
         //if(!isAccessibilityServiceRunning())
         //    checkBox.setEnabled(true);
-        if(!isAccessibilityServiceRunning())
+        if(!isAccessibilityServiceRunning(getApplicationContext(), MainService.class) || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
             enableCheckBox = true;
-
         else
             sendBroadcastMessage(MainActivity.MSG_GETSTARTSTATE);
     }
@@ -215,7 +221,7 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     void sendBroadcastMessage(int msg) {
-        if(!isAccessibilityServiceRunning())
+        if(!isAccessibilityServiceRunning(getApplicationContext(), MainService.class) || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
             return;
 
         //Intent serviceIntent = new Intent(getApplicationContext(), MainService.class);

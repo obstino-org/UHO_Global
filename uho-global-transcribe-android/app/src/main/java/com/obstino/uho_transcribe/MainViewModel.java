@@ -37,18 +37,12 @@ import java.util.Arrays;
 import java.util.Objects;
 
 public class MainViewModel extends ViewModel {
-    Context context;
-    Application application;
+    volatile Context context;
+    volatile Application application;
 
-    Handler mHandler = new Handler(Looper.getMainLooper());
-
-    Thread mainThread;
-    boolean mainThreadStopSignal = false;
-    int handlerQueueCount = 0;
-
-    boolean mainThreadSleep = false;
-
-    //PowerManager.WakeLock wakeLock;
+    volatile Thread mainThread;  // 4.11.2026 changed to static TEST ONLY
+    volatile boolean mainThreadSleep = false;
+    volatile MainCallback mainCallback;
 
     DefaultLifecycleObserver lifecycleObserver = new DefaultLifecycleObserver() {
         @Override
@@ -56,7 +50,7 @@ public class MainViewModel extends ViewModel {
             DefaultLifecycleObserver.super.onPause(owner);
             mainThreadSleep = true;
             nativePauseResumeASR(true);
-            Log.i("UHO_Transcribe", "Putting main thread to sleep");
+            Log.i("UHO_Transcribe", "[lifecycleObserver::onPause] Putting main thread to sleep");
         }
 
         @Override
@@ -64,7 +58,14 @@ public class MainViewModel extends ViewModel {
             DefaultLifecycleObserver.super.onResume(owner);
             mainThreadSleep = false;
             nativePauseResumeASR(false);
-            Log.i("UHO_Transcribe", "Resuming main thread functionality");
+            Log.i("UHO_Transcribe", "[lifecycleObserver::onResume] Resuming main thread functionality");
+        }
+
+        @Override
+        public void onDestroy(@NonNull LifecycleOwner owner) {
+            DefaultLifecycleObserver.super.onDestroy(owner);
+            //Log.i("UHO_Transcribe", "lifecycleObserver calling nativeStopASR");
+            //nativeStopASR();
         }
     };
 
@@ -95,24 +96,31 @@ public class MainViewModel extends ViewModel {
 
     @Override
     protected void onCleared() {
-        Log.i("UHO_Transcribe", "Stopping the application...");
+        Log.i("UHO_Transcribe", "[onCleared] Stopping the application...");
         // When app is stopped
         super.onCleared();
         // clean up mainThread
         if(mainThread != null) {
+            Log.i("UHO_Transcribe", "calling mainThread.interrupt()");
             mainThread.interrupt();
+            try {
+                mainThread.join();
+            } catch (InterruptedException e) {}
             mainThread = null;
         }
 
+        // added this on 1.11.2026
+        //nativePauseResumeASR(false);
+        //nativeStopASR();    // test only (already in onDestroyed)
+
         Log.i("UHO_Transcribe", "Done!");
+        App.viewModelFinished = true;
     }
 
     public interface MainCallback {
         void onReceiveMessage(int msg);
         void onNewText(String text);
     };
-
-    MainCallback mainCallback;
 
     void setMainCallback(MainCallback callback) {
         mainCallback = callback;
@@ -264,6 +272,7 @@ public class MainViewModel extends ViewModel {
             }
 
             boolean experimental = preferences.getBoolean("enableExperimental", false);
+            Log.i("UHO_Transcribe", "experimental = " + experimental);
 
             // ASR start
             Log.i("UHO_Transcribe", "Calling nativeStartASR:" + "\n" + fullAsrModelPath+ "\n" + fullAsrVocabPath + "\n" + fullPncModelPath + "\n" + fullPncVocabPath);
@@ -285,6 +294,7 @@ public class MainViewModel extends ViewModel {
                     experimental
                     );
 
+            boolean prevInterrupted = false;
             //sendControlMessage(TranscribeActivity.MSG_STARTED);
             while(true) {
                 if(nativeIsReadyASR()) {
@@ -293,19 +303,28 @@ public class MainViewModel extends ViewModel {
                     break;
                 }
 
+                Log.i("UHO_Transcribe", "waiting for nativeIsReadyASR");
                 try {
                     Thread.sleep(100);
                 } catch (InterruptedException e) {
+                    prevInterrupted = true;
                     sendControlMessage(TranscribeActivity.MSG_STARTERROR);
+                    break;
+                }
+
+                if(Thread.interrupted()) {  // added on 2.11.2026
+                    prevInterrupted = true;
+                    Log.i("UHO_Transcribe", "special case thread interrupted, breaking");
                     break;
                 }
             }
 
-            while (!Thread.interrupted()) {
+            while (!Thread.interrupted() && !prevInterrupted) {
                 if(mainThreadSleep) {
                     try {
                         Thread.sleep(500);
                     } catch (InterruptedException e) {
+                        Log.i("UHO_Transcribe", "InterruptedException 1");
                         break;
                         //throw new RuntimeException(e);
                     }
@@ -327,6 +346,7 @@ public class MainViewModel extends ViewModel {
                     sendPrintoutMessage(nativeFullText);
             }
 
+            Log.i("UHO_Transcribe", "mainThreadRunnable stop & exit");
             // Cleanup and exit
             audioRecord.stop();
             nativeStopASR();

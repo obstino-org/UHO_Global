@@ -34,6 +34,8 @@
 
 using namespace std;
 
+thread threadLooper;
+
 shared_ptr<NeMoRealFeed> nrf = nullptr;
 shared_ptr<NeMoPC> npc = nullptr;
 shared_ptr<MainStream> stream = nullptr;
@@ -67,7 +69,8 @@ enum LooperInfoASR {
     native_start_asr,
     native_stop_asr,
     native_pause_asr,
-    native_resume_asr
+    native_resume_asr,
+    native_full_stop
 };
 
 struct ASR_State {
@@ -75,6 +78,7 @@ struct ASR_State {
     void *data;
 };
 
+std::mutex pointerMutex;
 std::mutex asrStateLock;
 std::queue<ASR_State> asrStateQueue;
 
@@ -144,7 +148,9 @@ Java_com_obstino_uho_1captions_MainService_nativeAddNewAudio(
 
 
 void thrStateLooperASR() {
-    while(true) {
+    bool exit = false;
+
+    while(!exit) {
         asrStateLock.lock();
         if(asrStateQueue.empty()) {
             asrStateLock.unlock();
@@ -158,6 +164,8 @@ void thrStateLooperASR() {
 
         switch(asrState.state) {
             case native_start_asr: {
+                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_start_asr]");
+                std::lock_guard<std::mutex> lock(pointerMutex);
                 LangInfo *info = (LangInfo*)asrState.data;
 
                 if(nrf != nullptr) {
@@ -198,33 +206,61 @@ void thrStateLooperASR() {
                 delete info;
 
                 __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_start_asr] Called OK.");
-            } break;
-            case native_stop_asr:
-                if(nrf == nullptr)
-                    return;
-
-                nrf->NeMoStopFeed();
-
-                while(nrf->looperThread.joinable()) {
-                    this_thread::sleep_for(chrono::milliseconds (100));
-                }
-                nrf = nullptr;
-                npc = nullptr;
-
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_stop_asr] Stopped ok");
                 break;
-            case native_pause_asr:
+            }
+            case native_stop_asr: {
+                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_stop_asr]");
+                shared_ptr<NeMoRealFeed> nrfLocal;
+                {
+                    std::lock_guard<std::mutex> lock(pointerMutex);
+                    nrfLocal = nrf;
+                }
+                if (nrfLocal == nullptr) {
+                    __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_stop_asr] nrf=nullptr, breaking");
+                    break;  // corrected this on 2.11.2026
+                }
+
+                nrfLocal->NeMoStopFeed();
+
+                while (nrfLocal->looperThread.joinable()) {
+                    __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_stop_asr] waiting looperThread.joinable()");
+                    this_thread::sleep_for(chrono::milliseconds(100));
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock(pointerMutex);
+                    nrf = nullptr;
+                    npc = nullptr;
+                }
+
+                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions",
+                                    "[native_stop_asr] Stopped ok");
+                break;
+            } case native_pause_asr: {
+                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_pause_asr]");
+                std::lock_guard<std::mutex> lock(pointerMutex);
                 if (nrf == nullptr)
                     break;
                 nrf->NeMoPauseResume(true);
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_pause_asr] Calling NeMoPauseResume");
+                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions",
+                                    "[native_pause_asr] Calling NeMoPauseResume");
                 break;
-            case native_resume_asr:
+            }
+            case native_resume_asr: {
+                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_resume_asr]");
+                std::lock_guard<std::mutex> lock(pointerMutex);
                 if (nrf == nullptr)
                     break;
                 nrf->NeMoPauseResume(false);
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_resume_asr] Calling NeMoPauseResume");
+                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions",
+                                    "[native_resume_asr] Calling NeMoPauseResume");
                 break;
+            }
+            case native_full_stop: {
+                __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[native_full_stop]");
+                exit = true;
+                break;
+            }
         }
     }
 }
@@ -232,8 +268,8 @@ void thrStateLooperASR() {
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved)
 {
     __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[JNI_OnLoad]");
-    thread t(thrStateLooperASR);
-    t.detach();
+    threadLooper = thread(thrStateLooperASR);
+    //t.detach();
     return JNI_VERSION_1_6;
 }
 
@@ -244,6 +280,7 @@ Java_com_obstino_uho_1captions_MainService_nativeIsReadyASR(
 {
     bool ready;
     asrStateLock.lock();
+    std::lock_guard<std::mutex> lock(pointerMutex);
     if(nrf == nullptr) {
         ready = false;
     } else {
@@ -357,4 +394,27 @@ Java_com_obstino_uho_1captions_MainService_nativeStopASR(
     asrStateLock.lock();
     asrStateQueue.push(asrState);
     asrStateLock.unlock();
+}
+
+// blocking call
+extern "C" JNIEXPORT void JNICALL
+Java_com_obstino_uho_1captions_MainService_nativeFullStop(
+        JNIEnv* env,
+        jobject mainService) {
+
+    asrStateLock.lock();
+
+    ASR_State asrState1{};
+    asrState1.state = native_stop_asr;
+    asrState1.data = nullptr;
+    asrStateQueue.push(asrState1);
+    ASR_State asrState2{};
+    asrState2.state = native_full_stop;
+    asrState2.data = nullptr;
+    asrStateQueue.push(asrState2);
+
+    asrStateLock.unlock();
+
+    threadLooper.join();
+    __android_log_print(ANDROID_LOG_INFO, "UHO_Captions", "[nativeFullStop] just joined threadLooper");
 }

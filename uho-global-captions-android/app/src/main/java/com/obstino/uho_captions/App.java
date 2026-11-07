@@ -22,11 +22,11 @@ import com.github.anrwatchdog.ANRWatchDog;
 
 public class App extends Application {
     public static final String CHANNEL_ID = "uhoGlobalServiceChannel";
-    private static boolean appInForeground = false;
+    volatile private static boolean appInForeground = false;
     //public static boolean flagCancelUniqueWork = true;
 
-    private AssetManager globalAssetManager;
-    static public boolean downloaderJustFinished = false;
+    volatile private AssetManager globalAssetManager;
+    volatile static public boolean downloaderJustFinished = false;
 
     // Used to load the 'uho_captions' library on application startup.
     static {

@@ -27,8 +27,8 @@ android {
         applicationId 'com.obstino.uho_transcribe'
         minSdk 23 //27
         targetSdk 36
-        versionCode 24  // version code 24 not yet on play store
-        versionName "3.0.0"
+        versionCode 30
+        versionName "Build 30"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 

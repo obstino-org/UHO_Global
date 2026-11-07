@@ -333,7 +333,6 @@ public class MainActivity extends AppCompatActivity {
                     OneTimeWorkRequest workRequest = new OneTimeWorkRequest.Builder(Downloader.class)
                             .setInputData(inputData)
                             .addTag(uniqueWorkTag)
-                            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
                             .build();
 
                     workManager.enqueueUniqueWork(uniqueWorkName, ExistingWorkPolicy.REPLACE, workRequest);
@@ -386,12 +385,13 @@ public class MainActivity extends AppCompatActivity {
         });
 
         CheckBox checkBox = findViewById(R.id.checkbox_experimental);
+        checkBox.setOnCheckedChangeListener(null);
         checkBox.setChecked(prefs.getBoolean("enableExperimental", false));
         checkBox.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(@NonNull CompoundButton buttonView, boolean isChecked) {
                 SharedPreferences.Editor ed = prefs.edit();
-                ed.putBoolean("enableExperimental", checkBox.isChecked());
+                ed.putBoolean("enableExperimental", isChecked);
                 ed.apply();
             }
         });
@@ -531,13 +531,18 @@ public class MainActivity extends AppCompatActivity {
 
     void startTranscribeActivity() {
         // check if enable experimental features
-        CheckBox checkBox = findViewById(R.id.checkbox_experimental);
+        /*CheckBox checkBox = findViewById(R.id.checkbox_experimental);
         SharedPreferences.Editor ed = prefs.edit();
         ed.putBoolean("enableExperimental", checkBox.isChecked());
-        ed.apply();
+        ed.apply();*/
 
-        Intent intent = new Intent(MainActivity.this, TranscribeActivity.class);
-        startActivity(intent);
+        if(App.viewModelFinished) {
+            App.viewModelFinished = false;
+            Intent intent = new Intent(MainActivity.this, TranscribeActivity.class);
+            startActivity(intent);
+        } else {
+            Toast.makeText(getApplicationContext(), "Please try again shortly...", Toast.LENGTH_SHORT).show();
+        }
     }
 
     int getSelectedPosition() {
