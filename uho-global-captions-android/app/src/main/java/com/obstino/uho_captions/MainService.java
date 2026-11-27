@@ -62,6 +62,7 @@ import com.google.android.play.core.assetpacks.AssetPackManager;
 import com.google.android.play.core.assetpacks.AssetPackManagerFactory;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.Objects;
 import java.util.PriorityQueue;
@@ -73,17 +74,16 @@ public class MainService extends AccessibilityService {
     //static MainService serviceInstance = null;
 
     final float layoutDefaultAlpha = 0.8f;   // almost fully visible
-
-    Handler mHandler = new Handler(Looper.getMainLooper());
-
+    final Handler mHandler = new Handler(Looper.getMainLooper());
     static final String BROADCAST_EVENT_NAME = "MainServiceBroadcast";
+    final String buttonTextStop = "STOP";   // "STOP" in UHO Global, "Ustavi" in UHO Slovene
+    final String buttonTextStart = "START"; // "START" in UHO Global, "Zaženi" in UHO Slovene
 
     private final ReentrantLock lock = new ReentrantLock();
-    volatile boolean fullStop = false;
+    volatile boolean fullStop;  // initialized in onServiceConnected
 
-    volatile Thread mainThread;
-    volatile boolean mainThreadStopSignal = false;
-    volatile int handlerQueueCount = 0;
+    volatile Thread mainThread; // initialized in onServiceConnected
+    volatile int handlerQueueCount; // initialized in onServiceConnected
 
     volatile View layout;    // overlay layout
     volatile WindowManager.LayoutParams layoutParams;
@@ -94,6 +94,10 @@ public class MainService extends AccessibilityService {
     volatile MediaProjection mediaProjection;
 
     SharedPreferences prefs;
+
+    volatile Thread heartbeatThread;
+
+    MainService.MyBroadcastReceiver myBroadcastReceiver;
 
     //PowerManager.WakeLock wakeLock;
 
@@ -107,7 +111,8 @@ public class MainService extends AccessibilityService {
         return (mainThread != null);
     }
 
-    void initiateFullStop() {
+    void initiateFullStop(boolean stopServiceOnly) {
+        // makes sure this method won't get called twice
         lock.lock();
         try {
             if (fullStop)
@@ -117,39 +122,54 @@ public class MainService extends AccessibilityService {
             lock.unlock();
         }
 
-        Log.i("UHO_Captions", "waiting for java thread to finish");
+        Log.i(App.TAG, "waiting for java thread to finish");
 
         Thread t = mainThread;
         if(t != null) {
-            mainThreadStopSignal = true;
+            t.interrupt();
+            //mainThreadStopSignal = true;
             try {
                 t.join();
             } catch (Exception e) {
                 //throw new RuntimeException(e);
             }
         }
+        Log.i(App.TAG, "java thread finished.");
 
-        Log.i("UHO_Captions", "waiting for C++ looper thread to finish");
-        nativeFullStop();
+        Log.i(App.TAG, "removing callbacks and messages");
+        mHandler.removeCallbacksAndMessages(null);
 
-        Log.i("UHO_Captions", "clearing from recents and disabling self");
-        Intent intent = new Intent(this, ClearTaskActivity.class);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        startActivity(intent);
-        disableSelf();
+        if(stopServiceOnly == false) {
+            Log.i(App.TAG, "waiting for C++ looper thread to finish");
+            nativeFullStop();
+            Log.i(App.TAG, "C++ looper thread finished");
+            Log.i(App.TAG, "clearing from recents and disabling self");
+            Intent intent = new Intent(this, ClearTaskActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivity(intent);
+            disableSelf();
+        }
     }
 
-    MainService.MyBroadcastReceiver myBroadcastReceiver = new MainService.MyBroadcastReceiver();
+    public static class MyBroadcastReceiver extends BroadcastReceiver {
+        private final WeakReference<MainService> serviceRef;
 
-    class MyBroadcastReceiver extends BroadcastReceiver {
+        MyBroadcastReceiver(MainService service) {
+            serviceRef = new WeakReference<>(service);
+        }
+
         @Override
         public void onReceive(Context context, Intent intent) {
             int msg = intent.getIntExtra("msg", -1);
-            Log.i("UHO_Captions", "[MainService.MyBroadcastReceiver] msg = " + msg);
+            Log.i(App.TAG, "[MainService.MyBroadcastReceiver] msg = " + msg);
             parseMessage(msg, context, intent);
         }
 
         public void parseMessage(int msg, Context context, Intent intent) {
+            MainService service = serviceRef.get();
+            if(service == null)
+                return;
+
             switch(msg) {
                 case MainActivity.MSG_CAN_INITSTART:
                     // This executes upon Start button press
@@ -157,115 +177,124 @@ public class MainService extends AccessibilityService {
                     // -- if handlerQueueCount = 0 and main thread is running, we can safely signalize to stop
                     // -- otherwise, if main thread isn't running, activity can show permission dialogs and start
 
-                    lock.lock();
+                    // if full stop is in process, signalize start cannot be initiated
+                    service.lock.lock();
                     try {
-                        if (fullStop) {
-                            sendMainActivityBroadcastMessage(MainActivity.MSG_CANT_INITSTART);
+                        if (service.fullStop) {
+                            service.sendMainActivityBroadcastMessage(MainActivity.MSG_CANT_INITSTART);
                             break;
                         }
                     } finally {
-                        lock.unlock();
+                        service.lock.unlock();
                     }
 
-                    switch(getSpeechRecognitionState()) {
+                    switch(service.getSpeechRecognitionState()) {
                         case waitstart:
-                            sendMainActivityBroadcastMessage(MainActivity.MSG_CANT_INITSTART);
+                            service.sendMainActivityBroadcastMessage(MainActivity.MSG_CANT_INITSTART);
                             break;
                         case started:
-                            sendMainActivityBroadcastMessage(MainActivity.MSG_CAN_INITSTOP);
+                            service.sendMainActivityBroadcastMessage(MainActivity.MSG_CAN_INITSTOP);
                             break;
                         case stopped:
-                            sendMainActivityBroadcastMessage(MainActivity.MSG_CAN_INITSTART);
+                            service.sendMainActivityBroadcastMessage(MainActivity.MSG_CAN_INITSTART);
                             break;
                     }
 
                     break;
 
                 case MainActivity.MSG_GETSTARTSTATE:
-                    switch(getSpeechRecognitionState()) {
+                    switch(service.getSpeechRecognitionState()) {
                         case waitstart:
-                            sendMainActivityBroadcastMessage(MainActivity.MSG_WAITSTART);
+                            service.sendMainActivityBroadcastMessage(MainActivity.MSG_WAITSTART);
                             break;
                         case started:
-                            sendMainActivityBroadcastMessage(MainActivity.MSG_STARTED);
+                            service.sendMainActivityBroadcastMessage(MainActivity.MSG_STARTED);
                             break;
                         case stopped:
-                            sendMainActivityBroadcastMessage(MainActivity.MSG_STOPPED);
+                            service.sendMainActivityBroadcastMessage(MainActivity.MSG_STOPPED);
                             break;
                     }
                     break;
 
                 case MainActivity.MSG_STARTSTOP:
-                    Log.i("UHO_Captions", "Service inside MSG_STARTSTOP");
+                    Log.i(App.TAG, "Service inside MSG_STARTSTOP");
 
-                    onNewTextReset();
+                    service.onNewTextReset();
 
-                    SpeechRecognitionState recognitionState = getSpeechRecognitionState();
+                    SpeechRecognitionState recognitionState = service.getSpeechRecognitionState();
 
                     if(recognitionState == SpeechRecognitionState.waitstart) {
-                        Log.i("UHO_Captions", "Service sending MSG_STOPPED");
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_STOPPED);
+                        Log.i(App.TAG, "Service sending MSG_STOPPED");
+                        service.sendMainActivityBroadcastMessage(MainActivity.MSG_STOPPED);
                         break;
                     }
 
                     if(recognitionState == SpeechRecognitionState.started) {
-                        Log.i("UHO_Captions", "[MainService:MyBroadcastReceiver:parseMessage] setting mainThreadStopSignal to true");
-                        lock.lock();
+                        Log.i(App.TAG, "[MainService:MyBroadcastReceiver:parseMessage] interrupting mainThread");
+                        // if we're currently in started state, and we receive MSG_STARTSTOP,
+                        // it's a signal to stop execution of mainThread (unless full stop is already in process)
+                        // *note: full stop means service is being stopped (or app itself) whereas mainThread always
+                        //        stops execution upon stop button press (i.e. service keeps executing)
+                        service.lock.lock();
                         try {
-                            if (!fullStop)
-                                mainThreadStopSignal = true;
+                            Thread t = service.mainThread;
+                            if (!service.fullStop && t != null) {
+                                t.interrupt();
+                                //mainThreadStopSignal = true;
+                            }
                         } finally {
-                            lock.unlock();
+                            service.lock.unlock();
                         }
                         break;
                     }
 
-                    Log.i("UHO_Captions", "Service 22222");
+                    Log.i(App.TAG, "Service 22222");
                     int resultCode = intent.getIntExtra("code", RESULT_CANCELED);
 
                     // if ASR is not active and invalid resultCode, return error
                     if (resultCode != RESULT_OK) {
-                        Log.i("UHO_Captions", "bad resultCode");
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
+                        Log.i(App.TAG, "bad resultCode");
+                        service.sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
                         break;
                     }
 
                     // ASR is not active, use intent extras to obtain the mediaProjection token
-                    Log.i("UHO_Captions", "Getting mediaProjection inside MainService!");
+                    Log.i(App.TAG, "Getting mediaProjection inside MainService!");
 
                     // startForeground with media projection type can be called only *after* user approved MP permission
                     // (otherwise we get an exception)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-                        startForeground(1, buildNotification(false), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                        service.startForeground(1, service.buildNotification(false), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
                     else
-                        startForeground(1, buildNotification(false));
+                        service.startForeground(1, service.buildNotification(false));
 
-                    handlerQueueCount++;
-                    mHandler.postDelayed(new Runnable() {
+                    service.handlerQueueCount++;
+                    service.mHandler.postDelayed(new Runnable() {
                         @Override
                         public void run() {
-                            lock.lock();
+                            service.lock.lock();
                             try {
-                                if (fullStop)
+                                // don't execute code below if full stop of service/app is in process
+                                if (service.fullStop)
                                     return;
                                 // getMediaProjection can be called only after startForeground AND after user allowed MP
                                 // (otherwise we get an exception)
                                 Intent data = intent.getParcelableExtra("data");
-                                MediaProjectionManager mediaProjectionManager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
-                                mediaProjection = mediaProjectionManager.getMediaProjection(resultCode, data);
+                                MediaProjectionManager mediaProjectionManager = (MediaProjectionManager)service.getSystemService(MEDIA_PROJECTION_SERVICE);
+                                service.mediaProjection = mediaProjectionManager.getMediaProjection(resultCode, data);
 
-                                Log.i("UHO_Captions", "Starting main thread inside MainService");
-                                mainThread = new Thread(mainThreadRunnable);
-                                mainThread.start();
+                                Log.i(App.TAG, "Starting main thread inside MainService");
+                                service.mainThread = new Thread(service.mainThreadRunnable);
+                                service.mainThread.start();
                             } finally {
-                                lock.unlock();
-                                handlerQueueCount--;
+                                service.lock.unlock();
+                                service.handlerQueueCount--;
                             }
                         }
                     }, 1000);
                     break;
                 case MainActivity.MSG_FORCESTOP:
-                    Log.i("UHO_Captions", "Calling disableSelf from MainService upon user request");
+                    Log.i(App.TAG, "Calling disableSelf from MainService upon user request");
 
                     /*synchronized (layoutLock) {
                         if (layout != null) {
@@ -281,7 +310,7 @@ public class MainService extends AccessibilityService {
                     new Thread(new Runnable() {
                         @Override
                         public void run() {
-                            initiateFullStop();
+                            service.initiateFullStop(false);
                         }
                     }).start();
 
@@ -297,10 +326,10 @@ public class MainService extends AccessibilityService {
             return START_NOT_STICKY;
 
         if(intent.getAction() != null && "ACTION_STARTSTOP".equals(intent.getAction())) {
-            Log.i("UHO_Captions", "ACTION_STARTSTOP");
+            Log.i(App.TAG, "ACTION_STARTSTOP");
 
             if(!isSpeechRecognitionActive()) {
-                Log.i("UHO_Captions", "ASR is *not* active. Launching ACTION_SHOW_AND_START in MainActivity");
+                Log.i(App.TAG, "ASR is *not* active. Launching ACTION_SHOW_AND_START in MainActivity");
                 mHandler.postDelayed(new Runnable() {
                     @Override
                     public void run() {
@@ -318,7 +347,7 @@ public class MainService extends AccessibilityService {
                     }
                 }, 500);
             } else {
-                Log.i("UHO_Captions", "[MainService:onStartCommand] ASR *is* active, sending MSG_STARTSTOP to service");
+                Log.i(App.TAG, "[MainService:onStartCommand] ASR *is* active, sending MSG_STARTSTOP to service");
                 Intent broadcastIntent = new Intent(MainService.BROADCAST_EVENT_NAME);
                 broadcastIntent.putExtra("msg", MainActivity.MSG_STARTSTOP);
                 LocalBroadcastManager.getInstance(getApplicationContext()).sendBroadcast(broadcastIntent);
@@ -365,32 +394,32 @@ public class MainService extends AccessibilityService {
                 break;
 
             case MainActivity.MSG_STARTSTOP:
-                Log.i("UHO_Captions", "Service inside MSG_STARTSTOP");
+                Log.i(App.TAG, "Service inside MSG_STARTSTOP");
                 if(handlerQueueCount > 0) {
                     // signalize that it's currently still in stopped state
-                    Log.i("UHO_Captions", "Service sending MSG_STOPPED");
+                    Log.i(App.TAG, "Service sending MSG_STOPPED");
                     sendMainActivityBroadcastMessage(MainActivity.MSG_STOPPED);
                     break;
                 }
 
-                Log.i("UHO_Captions", "Service 11111");
+                Log.i(App.TAG, "Service 11111");
                 if(mainThreadRunning()) {
                     mainThreadStopSignal = true;
                     break;
                 }
 
-                Log.i("UHO_Captions", "Service 22222");
+                Log.i(App.TAG, "Service 22222");
                 int resultCode = intent.getIntExtra("code", RESULT_CANCELED);
 
                 // if ASR is not active and invalid resultCode, return error
                 if(resultCode != RESULT_OK) {
-                    Log.i("UHO_Captions", "bad resultCode");
+                    Log.i(App.TAG, "bad resultCode");
                     sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
                     break;
                 }
 
                 // ASR is not active, use intent extras to obtain the mediaProjection token
-                Log.i("UHO_Captions", "Getting mediaProjection inside MainService!");
+                Log.i(App.TAG, "Getting mediaProjection inside MainService!");
 
                 // startForeground with media projection type can be called only *after* user approved MP permission
                 // (otherwise we get an exception)
@@ -412,7 +441,7 @@ public class MainService extends AccessibilityService {
                         mainThread = new Thread(mainThreadRunnable);
                         mainThread.start();
                         handlerQueueCount--;
-                        Log.i("UHO_Captions", "Starting main thread inside MainService");
+                        Log.i(App.TAG, "Starting main thread inside MainService");
                     }
                 }, 1000);
                 break;
@@ -430,16 +459,16 @@ public class MainService extends AccessibilityService {
         String buttonText;
 
         if(!currentlyStopped) {
-            buttonText = "STOP";
+            buttonText = buttonTextStop;
             startStopIntent = new Intent(this, MainService.class);
             startStopIntent.setAction("ACTION_STARTSTOP");
             pendingIntentStartStop = PendingIntent.getService(this, 0, startStopIntent, PendingIntent.FLAG_MUTABLE);
         } else {    // (currentlyStopped = false)
-            buttonText = "START";
+            buttonText = buttonTextStart;
             // Instructs MainActivity to show mediaprojection permissions dialog
             // ** note: if notification panel is right in front of MainActivity, activity will be brought to focus, but may not receive ACTION.
             //   (TODO handle this edge case)
-            Log.i("UHO_Captions", "[MainService:buildNotification] else statement");
+            Log.i(App.TAG, "[MainService:buildNotification] else statement");
             startStopIntent = new Intent(this, MainActivity.class);
             startStopIntent.setAction("ACTION_SHOW_AND_START");
             startStopIntent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -451,7 +480,7 @@ public class MainService extends AccessibilityService {
         remoteView.setOnClickPendingIntent(R.id.button_notification, pendingIntentStartStop);
 
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentInfo("UHO service")
+                .setContentInfo("UHO")
                 //.setContentText("UHO")
                 .setSmallIcon(R.drawable.ic_stat_name)
                 .setContentIntent(pendingIntent)
@@ -469,49 +498,102 @@ public class MainService extends AccessibilityService {
     // Called the first time we start the service
     @Override
     public void onCreate() {
-        //serviceInstance = this;
+        super.onCreate();
 
-        //PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
-        //PowerManager.WakeLock wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MyApp::MyWakelockTag");
-        //wakeLock.acquire();
-
+        Log.i(App.TAG, "service onCreate");
         prefs = getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE);
-
         if(textViewTouchListener == null)
             textViewTouchListener = new TextTouchListener(this);
 
-        super.onCreate();
+        myBroadcastReceiver = new MainService.MyBroadcastReceiver(this);
+        LocalBroadcastManager.getInstance(getApplicationContext()).registerReceiver(myBroadcastReceiver,
+                new IntentFilter(MainService.BROADCAST_EVENT_NAME));
     }
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
 
-        LocalBroadcastManager.getInstance(getApplicationContext()).registerReceiver(myBroadcastReceiver,
-                new IntentFilter(MainService.BROADCAST_EVENT_NAME));
+        Log.i(App.TAG, "service onServiceConnected");
+
+        fullStop = false;
+        mainThread = null;
+        handlerQueueCount = 0;
+        layout = null;
+        layoutParams = null;
+        mediaProjection = null;
+        initCreateHeartbeatThread();
     }
 
     @Override
     public void onDestroy() {
+        Log.i(App.TAG, "[MainService.onDestroy]");
+
+        if (myBroadcastReceiver != null) {
+            try {
+                LocalBroadcastManager.getInstance(getApplicationContext())
+                        .unregisterReceiver(myBroadcastReceiver);
+            } catch (IllegalArgumentException e) {
+                e.printStackTrace();
+            }
+            myBroadcastReceiver = null;
+        }
+
+        // perform this cleanup both in onUnbind and onDestroy
+        if (App.serviceRunning.get()) {
+            deinitStopHeartbeatThread();    // also sets serviceRunning to false
+            initiateFullStop(true);
+        }
+
         super.onDestroy();
-        Log.i("UHO_Captions", "[MainService.onDestroy]");
-        LocalBroadcastManager.getInstance(getApplicationContext())
-                .unregisterReceiver(myBroadcastReceiver);
-        //serviceInstance = null;
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
-        Log.i("UHO_Captions", "[MainService.onUnbind]");
-        /*mHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                System.exit(0);
-            }
-        }, 1000);*/
-        //serviceInstance = null;
+        Log.i(App.TAG, "[MainService.onUnbind]");
+
+        // perform this cleanup both in onUnbind and onDestroy
+        if(App.serviceRunning.get()) {
+            deinitStopHeartbeatThread();    // also sets serviceRunning to false
+            initiateFullStop(true);
+        }
         return super.onUnbind(intent);
     }
+
+    void initCreateHeartbeatThread() {  // called only once in onServiceConnected
+        deinitStopHeartbeatThread();    // ensure any previous heartbeat thread is stopped first
+        App.serviceRunning.set(true);
+        App.heartbeat.set(System.currentTimeMillis());
+        heartbeatThread = new Thread(heartbeatThreadRunnable);
+        heartbeatThread.start();
+    }
+
+    void deinitStopHeartbeatThread() {  // called only once in onUnbind
+        if(heartbeatThread != null) {
+            heartbeatThread.interrupt();
+            try {
+                heartbeatThread.join();
+            } catch (InterruptedException e) {}
+            heartbeatThread = null;
+        }
+        App.serviceRunning.set(false);
+    }
+
+    Runnable heartbeatThreadRunnable = new Runnable() {
+        @Override
+        public void run() {
+            while(!Thread.interrupted()) {
+                App.heartbeat.set(System.currentTimeMillis());
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            App.heartbeat.set(0);
+        }
+    };
 
     // When service is stopped
     /*
@@ -672,7 +754,7 @@ public class MainService extends AccessibilityService {
 
     int getTextViewMaxY() {
         synchronized (layoutLock) {
-            if(layout == null || layoutParams == null)
+            if(fullStop || layout == null || layoutParams == null)
                 return 0;
 
             return getTextViewMaxY(layoutParams.height);
@@ -685,13 +767,15 @@ public class MainService extends AccessibilityService {
         return (getScreenHeight() - layoutHeight);
     }
 
+    /*
+    // calculates new font sizes, sets layoutParams to initial values which depend on device width/height
     void resetLayoutSize() {
-        Log.i("UHO_Captions", "ScreenWidth="+getScreenWidth()+" ScreenHeight="+getScreenHeight());
+        Log.i(App.TAG, "ScreenWidth="+getScreenWidth()+" ScreenHeight="+getScreenHeight());
 
         int paddingPix = (int)((float)dpToPx(16, this));    // todo not hardcode
 
         int maxTextViewWidthDp = isTablet(getApplicationContext())?700:500;
-        Log.i("UHO_Captions", "resetLayoutSize: maxTextViewWidthDp = " + maxTextViewWidthDp);
+        Log.i(App.TAG, "resetLayoutSize: maxTextViewWidthDp = " + maxTextViewWidthDp);
 
         WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
         int widthMarginLR = dpToPx(10.0f, getApplicationContext());
@@ -721,7 +805,7 @@ public class MainService extends AccessibilityService {
             layoutParams.x = (getScreenWidth() - widthPix) / 2;
             layoutParams.y = bottomMarginPix;
         }
-    }
+    }*/
 
     void createLayout() {
         WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
@@ -736,22 +820,27 @@ public class MainService extends AccessibilityService {
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
-                    WindowManager.LayoutParams.FLAG_FULLSCREEN |
-                    //WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS |
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, //|
+                            WindowManager.LayoutParams.FLAG_FULLSCREEN |
+                            //WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS |
+                            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, //|
                     //WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL |
                     //WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                     PixelFormat.TRANSLUCENT
             );
             layoutParams.gravity = Gravity.BOTTOM | Gravity.LEFT;
 
-            // We set opacity to 0.8 (Maximum obscuring opacity): it's a MUST in order for FLAG_NOT_TOUCHABLE to work! (at least for Android Version S forward)
+            // We set opacity to 0.8 (Maximum obscuring opacity):
+            // though not applicable in this case, it's a MUST in order for FLAG_NOT_TOUCHABLE to work! (at least for Android Version S forward)
             // (see docs https://developer.android.com/reference/android/view/WindowManager.LayoutParams#FLAG_NOT_TOUCHABLE)
-            // According to docs, an alternative would be to use TYPE_ACCESSIBILITY_OVERLAY, however for captions 0.8 is fine.
+            // According to docs, an alternative that we opt for is to use TYPE_ACCESSIBILITY_OVERLAY, however for captions 0.8 is fine.
             layoutParams.alpha = layoutDefaultAlpha;
+            layoutParams.width = 1;
+            layoutParams.height = 1;
+            layoutParams.x = 0;
+            layoutParams.y = 0;
         }
 
-        resetLayoutSize();
+        //resetLayoutSize();
 
         mHandler.post(new Runnable() {
             @Override
@@ -764,134 +853,60 @@ public class MainService extends AccessibilityService {
                 }
                 TextView textView = overlayView.findViewById(R.id.textview_transcription);
                 textView.setOnTouchListener(textViewTouchListener);
-                resetLayout(true);  // this time we pass true, because it's first execution
+
+                resetLayout(true, true, true, false);
             }
         });
         //return overlayView;
     }
 
-    class TextTouchListener implements View.OnTouchListener {
+    public static class TextTouchListener implements View.OnTouchListener {
         float downX, downY;
-        WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        WindowManager windowManager;
+        private final WeakReference<MainService> serviceRef;
+        SharedPreferences prefs;
 
         class GestureTap extends GestureDetector.SimpleOnGestureListener {
             @Override
             public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
-                Log.i("UHO_Captions", "Tap detected!");
+                Log.i(App.TAG, "Tap detected!");
+                MainService service = serviceRef.get();
+                if(service == null)
+                    return true;
 
                 // Toggle number of lines
-                if(getNumLines() == SettingsActivity.numLinesSmall)
-                    setNumLines(SettingsActivity.numLinesLarge);
+                if(service.getNumLines() == SettingsActivity.numLinesSmall)
+                    service.setNumLines(SettingsActivity.numLinesLarge);
                 else
-                    setNumLines(SettingsActivity.numLinesSmall);
+                    service.setNumLines(SettingsActivity.numLinesSmall);
 
-                resetLayout(false);
+                service.resetLayout(false, true, false, false);
 
-                // TODO: reset layout, etc, toggle num lines, don't hardcore 2 and 5
+                // TODO: reset layout, etc, toggle num lines, don't hardcode 2 and 5
                 return true; // consume event
                 //return super.onSingleTapConfirmed(e);
             }
         }
 
-        /*class GestureScale extends ScaleGestureDetector.SimpleOnScaleGestureListener {
-            float scaleAtUpdateFont = 1.0f;
-            float increaseScaleUpdate = 1.10f;    // bigger value means more textview zoom needed to change font
-            float decreaseScaleUpdate = 0.9f;
-
-            @Override
-            public boolean onScaleBegin(@NonNull ScaleGestureDetector detector) {
-                scaleAtUpdateFont = 1.0f;
-                return true;
-                //return super.onScaleBegin(detector);
-            }
-
-            @Override
-            public void onScaleEnd(@NonNull ScaleGestureDetector detector) {
-                scaleAtUpdateFont = 1.0f;
-                super.onScaleEnd(detector);
-            }
-
-            @Override
-            public boolean onScale(@NonNull ScaleGestureDetector detector) {
-                Log.i("UHO_Captions", String.format("Scale factor %.2f detected", detector.getScaleFactor()));
-
-                float scale = detector.getScaleFactor();
-                scaleAtUpdateFont = scaleAtUpdateFont * scale;
-                if(scaleAtUpdateFont >= increaseScaleUpdate) {
-                    updateFont(true);
-                    scaleAtUpdateFont = 1.0f;
-                } else if(scaleAtUpdateFont <= decreaseScaleUpdate){
-                    updateFont(false);
-                    scaleAtUpdateFont = 1.0f;
-                }
-
-                return true;
-                //return super.onScale(detector);
-            }
-
-            void updateFont(boolean increase) {
-                int fontSettingMin = 0;
-                int fontSettingMax = SettingsActivity.fontSizes.length - 1;
-
-                int fontSetting = prefs.getInt("fontSetting", SettingsActivity.defaultFontSetting);
-                int newFontSetting = Math.clamp((increase)?(fontSetting + 1):(fontSetting - 1), fontSettingMin, fontSettingMax);
-                if(newFontSetting != fontSetting) {
-                    SharedPreferences.Editor ed = prefs.edit();
-                    ed.putInt("fontSetting", newFontSetting);
-                    ed.apply();
-                }
-            }
-
-        }*/
-
         GestureTap gestureTap;
         GestureDetector gestureDetector;
-        ScaleGestureDetector scaleGestureDetector;
-        //GestureScale gestureScale;
+        Context applicationContext;
 
-        TextTouchListener(Context context) {
+        TextTouchListener(MainService service) {
+            serviceRef = new WeakReference<>((MainService)service);
+            applicationContext = service.getApplicationContext();
+            prefs = applicationContext.getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE);
+            windowManager = (WindowManager)applicationContext.getSystemService(Context.WINDOW_SERVICE);
             gestureTap = new GestureTap();
-            //gestureScale = new GestureScale();
-            gestureDetector = new GestureDetector(context, gestureTap);
-            //scaleGestureDetector = new ScaleGestureDetector(context, gestureScale);
+            gestureDetector = new GestureDetector(applicationContext, gestureTap);
         }
-
-        /*
-        // Commented on 20.9.2026
-        float dhPrev = -1.0f;
-        @Override
-        public boolean onTouch(View view, MotionEvent motionEvent) {
-            if(motionEvent.getPointerCount() == 2) {
-                float dx = motionEvent.getX(0) - motionEvent.getX(1);
-                float dy = motionEvent.getY(0) - motionEvent.getY(1);
-                float dh = (float)Math.hypot(dx, dy);
-
-                if(motionEvent.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                    if(dhPrev > 0.0f) {
-                        float scaleFactor = dh / dhPrev;
-                        precisionOnScale(scaleFactor);
-                    }
-                }
-                dhPrev = dh;
-                //scaleGestureDetector.onTouchEvent(motionEvent);
-                //onTouchPinch(motionEvent);
-                //Log.i("UHO_Captions", String.format("pinchFactor = %.2f", pinchFactor));
-            } else {
-                dhPrev = -1.0f; // reset scale factors if motions is not with 2 pointers
-                if (motionEvent.getPointerCount() == 1) {
-                    onTouchMove(motionEvent);
-                    gestureDetector.onTouchEvent(motionEvent);
-                }
-            }
-            return true;
-        }*/
 
         float scaleAtUpdateFont = 1.0f;
         float increaseScaleUpdate = 1.2f;    // bigger value means more textview zoom needed to change font
         float decreaseScaleUpdate = 0.85f;
 
         public void precisionOnScale(float scale) {
-            Log.i("UHO_Captions", String.format("Scale factor %.5f detected", scale));
+            Log.i(App.TAG, String.format("Scale factor %.5f detected", scale));
 
             scaleAtUpdateFont = scaleAtUpdateFont * scale;
             if(scaleAtUpdateFont >= increaseScaleUpdate) {
@@ -906,10 +921,20 @@ public class MainService extends AccessibilityService {
         // added on 20.9.2026 (most code from UHO Global - deaf transcribe app)
         float dhPrev = -1.0f;
         boolean multiTouch = false;
+
         @Override
         public boolean onTouch(View v, MotionEvent event) {
             int action = event.getActionMasked();
             int pointerCount = event.getPointerCount();
+
+            if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+                dhPrev = -1.0f;
+                multiTouch = false;
+            }
+
+            if (pointerCount < 2) {
+                dhPrev = -1.0f;
+            }
 
             if (pointerCount == 2) {
                 float dx = event.getX(0) - event.getX(1);
@@ -923,11 +948,7 @@ public class MainService extends AccessibilityService {
                     }
                 }
                 dhPrev = dh;
-                //scaleGestureDetector.onTouchEvent(motionEvent);
-                //onTouchPinch(motionEvent);
-                //Log.i("UHO_Captions", String.format("pinchFactor = %.2f", pinchFactor));
             }
-
 
             if (action == MotionEvent.ACTION_POINTER_DOWN && pointerCount >= 2) {
                 if (!multiTouch) {
@@ -946,13 +967,7 @@ public class MainService extends AccessibilityService {
                 }
             }
 
-            if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP)
-                multiTouch = false;
-
-            //if (multiTouch || pointerCount >= 2)
-            //    return true;
-
-            if (pointerCount == 1) {
+            if (pointerCount == 1 && !multiTouch) {
                 onTouchMove(event);
                 gestureDetector.onTouchEvent(event);
             }
@@ -973,32 +988,6 @@ public class MainService extends AccessibilityService {
             }
         }
 
-        /*void onTouchPinch(MotionEvent motionEvent) {
-            float pinchFactor = motionEvent.getAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR);
-            switch (motionEvent.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downX = motionEvent.getRawX();
-                    downY = motionEvent.getRawY();
-                    break;
-                case MotionEvent.ACTION_MOVE:
-                    float moveX = motionEvent.getRawX();
-                    float moveY = motionEvent.getRawY();
-                    float dx = moveX - downX;
-                    float dy = moveY - downY;
-
-                    //view.setX(view.getX() + dx);
-                    //view.setY(view.getY() + dy);
-                    //params.x += (int)dx;
-                    params.y -= (int)dy;
-                    windowManager.updateViewLayout(layout, params);
-
-                    downX = moveX;
-                    downY = moveY;
-                    break;
-                case MotionEvent.ACTION_UP:
-                    break;
-        }*/
-
         void onTouchMove(MotionEvent motionEvent) {
             switch (motionEvent.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -1008,20 +997,18 @@ public class MainService extends AccessibilityService {
                 case MotionEvent.ACTION_MOVE:
                     float moveX = motionEvent.getRawX();
                     float moveY = motionEvent.getRawY();
+
                     float dx = moveX - downX;
                     float dy = moveY - downY;
 
-                    //view.setX(view.getX() + dx);
-                    //view.setY(view.getY() + dy);
-                    //params.x += (int)dx;
-                    synchronized (layoutLock) {
-                        if(layout == null || layoutParams == null)
-                            break;
-
-                        layoutParams.y -= (int) dy;
-                        layoutParams.y = Math.clamp(layoutParams.y, 0, getTextViewMaxY());
-                        //Log.i("UHO_Captions", "UPDATEVIEWLAYOUT");
-                        windowManager.updateViewLayout(layout, layoutParams);
+                    MainService service = serviceRef.get();
+                    if(service != null) {
+                        synchronized (service.layoutLock) {
+                            if (service.fullStop || service.layout == null || service.layoutParams == null)
+                                break;
+                            service.layoutParams.y = Math.clamp(service.layoutParams.y - (int)dy, 0, service.getTextViewMaxY());
+                            windowManager.updateViewLayout(service.layout, service.layoutParams);
+                        }
                     }
 
                     downX = moveX;
@@ -1033,204 +1020,105 @@ public class MainService extends AccessibilityService {
         }
     };
 
-    /*View.OnTouchListener textViewTouchListener = new View.OnTouchListener() {
-        float downX, downY;
-        WindowManager windowManager;
-        WindowManager.LayoutParams params;
+    void resetLayout(boolean orientationChanged, boolean resetSize, boolean resetPosition, boolean restorePosition) {
+        // function assumes it is called from main UI thread
+        WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        TextView textView;
 
-        @Override
-        public boolean onTouch(View view, MotionEvent motionEvent) {
-            if(layout == null)
-                return true;
+        // ######################
+        Log.i(App.TAG, "ScreenWidth="+getScreenWidth()+" ScreenHeight="+getScreenHeight());
 
-            windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-            params = (WindowManager.LayoutParams) layout.getLayoutParams();
-            //ViewGroup.LayoutParams params = view.getLayoutParams();
+        int paddingPix = (int)((float)dpToPx(16, MainService.this));    // todo not hardcode
+        int maxTextViewWidthDp = isTablet(MainService.this)?700:500;
+        int widthMarginLR = dpToPx(10.0f, MainService.this);
+        int widthPix = getScreenWidth() - widthMarginLR * 2;
 
-            float pinchFactor = motionEvent.getAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR);
+        widthPix = Math.min(dpToPx(maxTextViewWidthDp, getApplicationContext()), widthPix);
 
-            if(motionEvent.getPointerCount() == 1) {
-                onTouchMove(motionEvent);
-            } else if(motionEvent.getPointerCount() == 2) {
-                Log.i("UHO_Captions", String.format("pinchFactor = %.2f", pinchFactor));
-            }
+        int fontSetting = prefs.getInt("fontSetting", SettingsActivity.defaultFontSetting);
+        if(fontSetting < 0 || fontSetting >= SettingsActivity.fontSizes.length)  // clip just in case
+            fontSetting = 1;
+        int heightSp = (getNumLines()+1) * SettingsActivity.fontSizes[fontSetting]; // height of TextView should be 3 rows (2 rows for text, 1 for padding)
+        int heightPix = (int)((float)dpToPx(heightSp, getApplicationContext()) * getResources().getConfiguration().fontScale);
+        heightPix += 2*paddingPix;
+        int bottomMarginSp = SettingsActivity.fontSizes[fontSetting];
+        int bottomMarginPix = (int)((float)dpToPx(bottomMarginSp, getApplicationContext()) * getResources().getConfiguration().fontScale);
 
-            return true;
-            //return false;
-        }
-
-        void onTouchMove(MotionEvent motionEvent) {
-            switch (motionEvent.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downX = motionEvent.getRawX();
-                    downY = motionEvent.getRawY();
-                    break;
-                case MotionEvent.ACTION_MOVE:
-                    float moveX = motionEvent.getRawX();
-                    float moveY = motionEvent.getRawY();
-                    float dx = moveX - downX;
-                    float dy = moveY - downY;
-
-                    //view.setX(view.getX() + dx);
-                    //view.setY(view.getY() + dy);
-                    //params.x += (int)dx;
-                    params.y -= (int)dy;
-                    windowManager.updateViewLayout(layout, params);
-
-                    downX = moveX;
-                    downY = moveY;
-                    break;
-                case MotionEvent.ACTION_UP:
-                    break;
-            }
-        }
-    };*/
-
-    enum MainMessage {
-        stopThread,
-        beginMic,
-        beginMedia,
-        beginPhone,
-    }
-
-    Queue<MainMessage> mainMessageQueue = new PriorityQueue<>();
-
-    /*
-     orientationEventListener = new OrientationEventListener(getApplicationContext()) {
-     @Override public void onOrientationChanged(int i) {
-                Log.i("UHO_Captions", "Orientation changed!!");
-                WindowManager.LayoutParams params = (WindowManager.LayoutParams)layout.getLayoutParams();
-                resetLayoutSize(params);
-                WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-                windowManager.updateViewLayout(layout, params);
-            }
-        };
-
-        if (orientationEventListener.canDetectOrientation())
-            orientationEventListener.enable();
-     */
-
-    void resetLayout(boolean orientationChanged) {
         synchronized (layoutLock) {
-            if (layout == null || layoutParams == null)
-                return;
-        }
-
-        int delayMs = orientationChanged?500:0;
-
-        mHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                // save previous width/height and reset layout
-                int prevWidth;
-                int prevX;
-                int prevY;
-
-                synchronized (layoutLock) {
-                    if(layout == null || layoutParams == null)
-                        return;
-
-                    prevWidth = layoutParams.width;
-                    prevX = layoutParams.x;
-                    prevY = layoutParams.y;
-                }
-
-                resetLayoutSize();
-
-                WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-                TextView textView;
-
-                // if screen wasn't rotated, keep old x and y positions of the textview
-                synchronized (layoutLock) {
-                    if(layout == null || layoutParams == null)
-                        return;
-
-                    if (!orientationChanged/* || prevWidth == 0*/) {
-                        Log.i("UHO_Captions", "Changed x and y");
-                        layoutParams.x = prevX;
-                        layoutParams.y = prevY;
-                    } else {
-                        // if only orientation changed, but captions were previously invisible, keep them invisible
-                        if (prevWidth == 0) {
-                            layoutParams.width = 0;
-                            layoutParams.height = 0;
-                        }
-                    }
-
-                    layoutParams.y = Math.clamp(layoutParams.y, 0, getTextViewMaxY(layoutParams.height));
-                    Log.i("UHO_Captions", "Setting params: width=" + layoutParams.width + ", height=" + layoutParams.height + ", x=" + layoutParams.x);
-                    windowManager.updateViewLayout(layout, layoutParams);
-
-                    textView = layout.findViewById(R.id.textview_transcription);
-                }
-
-                textView.setLines(getNumLines());
-                textView.setMaxLines(getNumLines());
-                int fontSetting = prefs.getInt("fontSetting", SettingsActivity.defaultFontSetting);
-                if(fontSetting < 0 || fontSetting >= SettingsActivity.fontSizes.length)  // clip just in case
-                    fontSetting = 1;
-                textView.setTextSize(
-                        TypedValue.COMPLEX_UNIT_PX,
-                        SettingsActivity.fontSizes[fontSetting] * getResources().getDisplayMetrics().scaledDensity
-                );
-
-                Log.i("UHO_Captions", "setting font size");
-            }
-        }, delayMs);
-    }
-
-    void showCaptions(boolean show) {
-        synchronized (layoutLock) {
-            if (layout == null || layoutParams == null)
-                return;
-        }
-
-        mHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-
-                synchronized (layoutLock) {
-                    if(layout == null || layoutParams == null)
-                        return;
-
-                    if (show) {
-                        if (layoutParams.width == 0 && layoutParams.height == 0)
-                            resetLayout(false);
-                    } else {
-                        if (layoutParams.width > 0 && layoutParams.height > 0) {
-                            layoutParams.width = 0;
-                            layoutParams.height = 0;
-                            Log.i("UHO_Captions", "UPDATEVIEWLAYOUT");
-                            windowManager.updateViewLayout(layout, layoutParams);
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    void showCaptions2(boolean show) {
-        synchronized (layoutLock) {
-            if(layout == null || layoutParams == null)
+            if(fullStop || layout == null || layoutParams == null)
                 return;
 
-            if(!show) {
-                if(layoutParams.width > 0 || layoutParams.height > 0)
-                    showCaptions(false);
+            if(resetSize) {
+                layoutParams.width = widthPix;
+                layoutParams.height = heightPix;
+            }
+
+            layoutParams.x = (getScreenWidth() - widthPix) / 2;
+            if(resetPosition) {
+                layoutParams.y = Math.clamp(bottomMarginPix, 0, getTextViewMaxY(layoutParams.height));
+            }
+
+            if(restorePosition) {
+                //layoutParams.x = prevLayoutParamsX;
+                layoutParams.y = Math.clamp(prevLayoutParamsY, 0, getTextViewMaxY(layoutParams.height));;
+            }
+
+            if(orientationChanged) {
+                //prevLayoutParamsX = layoutParams.x;
+                prevLayoutParamsY = layoutParams.y;
+            }
+
+            layoutParams.gravity = Gravity.BOTTOM | Gravity.LEFT;
+
+            /*prevWidth = layoutParams.width;
+            prevX = layoutParams.x;
+            prevY = layoutParams.y;
+
+            layoutParams.width = widthPix;
+            layoutParams.height = heightPix;
+            layoutParams.gravity = Gravity.BOTTOM | Gravity.LEFT;
+
+            if (!orientationChanged) {
+                Log.i(App.TAG, "Changed x and y");
+                layoutParams.x = prevX;
+                layoutParams.y = prevY;
             } else {
-                if(layoutParams.width == 0 || layoutParams.height == 0)
-                    showCaptions(true);
+                layoutParams.x = (getScreenWidth() - widthPix) / 2;
+                layoutParams.y = bottomMarginPix;
+                // if only orientation changed, but captions were previously invisible, keep them invisible
+                if (prevWidth <= 1) {
+                    layoutParams.width = 1;
+                    layoutParams.height = 1;
+                }
             }
+
+            layoutParams.y = Math.clamp(layoutParams.y, 0, getTextViewMaxY(layoutParams.height));
+            Log.i(App.TAG, "Setting params: width=" + layoutParams.width + ", height=" + layoutParams.height + ", x=" + layoutParams.x);
+            */
+            windowManager.updateViewLayout(layout, layoutParams);
+
+            textView = layout.findViewById(R.id.textview_transcription);
         }
+
+        if (textView != null) {
+            textView.setLines(getNumLines());
+            textView.setMaxLines(getNumLines());
+            textView.setTextSize(
+                    TypedValue.COMPLEX_UNIT_PX,
+                    SettingsActivity.fontSizes[fontSetting] * getResources().getDisplayMetrics().scaledDensity
+            );
+        }
+        Log.i(App.TAG, "setting font size");
     }
 
+    //volatile int prevLayoutParamsX = 0;
+    volatile int prevLayoutParamsY = 0;
     void showCaptions3(boolean show) {
         mHandler.post(new Runnable() {
             @Override
             public void run() {
                 synchronized (layoutLock) {
-                    if(layout == null || layoutParams == null)
+                    if(fullStop || layout == null || layoutParams == null)
                         return;
 
                     WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
@@ -1238,18 +1126,23 @@ public class MainService extends AccessibilityService {
                     if(show) {
                         layout.setVisibility(View.VISIBLE);
                         if(layout.getLayoutParams().width == 1) {
-                            resetLayoutSize();
+                            resetLayout(false, true, false, true);
                             layoutParams.alpha = layoutDefaultAlpha;
                             windowManager.updateViewLayout(layout, layoutParams);
                         }
                     }
                     else {
-                        layoutParams.width = 1;
-                        layoutParams.height = 1;
-                        layoutParams.x = 0;
-                        layoutParams.y = 0;
-                        layoutParams.alpha = 0.0f;
-                        windowManager.updateViewLayout(layout, layoutParams);
+                        if(layoutParams.width != 1) {
+                            //prevLayoutParamsX = layoutParams.x;
+                            prevLayoutParamsY = layoutParams.y; // save previous position when hiding captions
+
+                            layoutParams.width = 1;
+                            layoutParams.height = 1;
+                            layoutParams.x = 0;
+                            layoutParams.y = 0;
+                            layoutParams.alpha = 0.0f;
+                            windowManager.updateViewLayout(layout, layoutParams);
+                        }
                     }
                 }
             }
@@ -1259,15 +1152,19 @@ public class MainService extends AccessibilityService {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        Log.i("UHO_Captions", "Configuration changed!");
-        resetLayout(true);
+        Log.i(App.TAG, "Configuration changed!");
+        mHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (layoutLock) {
+                    if (fullStop || layout == null || layoutParams == null)
+                        return;
+                    boolean isVisible = (layoutParams.width != 1);
+                    resetLayout(true, isVisible, true, false);
+                }
+            }
+        }, 500);
     }
-
-    enum MainThreadState {
-
-    }
-
-    //Queue<MainThreadMsg> mainThreadQueue = new ConcurrentLinkedQueue<>();
 
     Runnable mainThreadRunnable = new Runnable() {
         //OrientationEventListener orientationEventListener;
@@ -1278,7 +1175,11 @@ public class MainService extends AccessibilityService {
                     WindowManager windowManager = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
                     TextView textView = layout.findViewById(R.id.textview_transcription);
                     textView.setOnTouchListener(null);
-                    windowManager.removeView(layout);
+                    try {
+                        windowManager.removeView(layout);
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                    }
                     layout = null;
                 }
 
@@ -1291,8 +1192,7 @@ public class MainService extends AccessibilityService {
             mediaProjection.stop();
             mediaProjection = null;
             mainThread = null;
-            mainThreadStopSignal = false;
-
+            //mainThreadStopSignal = false;
             sendMainActivityBroadcastMessage(MainActivity.MSG_FINISHED);
         }
 
@@ -1358,303 +1258,290 @@ public class MainService extends AccessibilityService {
 
         @Override
         public void run() {
-            // mainThreadQueue.clear();
-
-            // The code will assume that if we run using media projection, we already have a valid token (mediaProjection variable)
-            //boolean useMicrophone = prefs.getBoolean("useMicrophone", SettingsActivity.defaultUseMicrophone);
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); //THREAD_PRIORITY_FOREGROUND);
-
-            sendMainActivityBroadcastMessage(MainActivity.MSG_STARTED);
-
-            Log.i("UHO_Captions", "Creating window");
-            createLayout();
-            Log.i("UHO_Captions", "Created");
-
-            /*if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
-                cleanup();
-                sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
-                return;
-            }*/
-
-            if (ActivityCompat.checkSelfPermission(getApplicationContext(), android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                nativeStopASR();
-                cleanup();
-                sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
-                return;
-            }
-
-            //AssetManager assetManager = getResources().getAssets();
-            AssetManager assetManager = ((App)getApplication()).getAssetManager();
-
-            Log.i("UHO_Captions", String.format("assetManager is %s", (assetManager==null)?"null":"OK"));
-            
-            Log.i("UHO_Captions", "Starting...");
-            // ASR start
-
-            // Find out which language we're starting ASR for
-            SharedPreferences preferences = getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE);
-            String assetName = preferences.getString("assetName", MainActivity.DEFAULT_CHOSEN_ASSET);
-            MainActivity.LanguageInfo chosenLangInfo = MainActivity.langInfo.get(0);
-            for(MainActivity.LanguageInfo langInfo: MainActivity.langInfo) {
-                if(langInfo.assetName.equals(assetName)) {
-                    chosenLangInfo = langInfo;
-                    break;
-                }
-            }
-
-            String fullAsrModelPath = "";
-            String fullAsrVocabPath = "";
-            String fullPncModelPath = "";
-            String fullPncVocabPath = "";
-
-            if(chosenLangInfo.installTime) {
-                fullAsrModelPath = chosenLangInfo.asrModelPath;
-                fullAsrVocabPath = chosenLangInfo.asrVocabPath;
-                if(chosenLangInfo.punctuate) {
-                    fullPncModelPath = chosenLangInfo.pncModelPath;
-                    fullPncVocabPath = chosenLangInfo.pncVocabPath;
-                }
-            } else {
-                Context applicationContext = getApplicationContext();
-                AssetPackManager assetPackManager = AssetPackManagerFactory.getInstance(applicationContext);
-                AssetPackLocation location = assetPackManager.getPackLocation(chosenLangInfo.assetName);
-                if(location == null) {
-                    nativeStopASR();
-                    cleanup();
-                    sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
-                    return;
-                }
-                String assetLocation = location.assetsPath();
-
-                {
-                    File f = new File(assetLocation, chosenLangInfo.asrModelPath);
-                    fullAsrModelPath = f.getAbsolutePath();
-                }
-
-                {
-                    File f = new File(assetLocation, chosenLangInfo.asrVocabPath);
-                    fullAsrVocabPath = f.getAbsolutePath();
-                }
-
-                if(chosenLangInfo.punctuate) {
-                    File f = new File(assetLocation, chosenLangInfo.pncModelPath);
-                    fullPncModelPath = f.getAbsolutePath();
-                }
-
-                if(chosenLangInfo.punctuate) {
-                    File f = new File(assetLocation, chosenLangInfo.pncVocabPath);
-                    fullPncVocabPath = f.getAbsolutePath();
-                }
-            }
-
-            boolean experimental = preferences.getBoolean("enableExperimental", false);
-
-            // ASR start
-            Log.i("UHO_Captions", "Calling nativeStartASR:" + "\n" + fullAsrModelPath+ "\n" + fullAsrVocabPath + "\n" + fullPncModelPath + "\n" + fullPncVocabPath);
-            nativeStartASR(
-                    assetManager,
-                    fullAsrModelPath,
-                    fullAsrVocabPath,
-                    fullPncModelPath,
-                    fullPncVocabPath,
-                    chosenLangInfo.installTime,
-                    chosenLangInfo.isConformer,
-                    chosenLangInfo.timeBias,
-                    chosenLangInfo.unspacedText,
-                    chosenLangInfo.punctuate,
-                    chosenLangInfo.pncTokType.ordinal(),
-                    chosenLangInfo.pncSymbols,
-                    chosenLangInfo.pncUseCapitalLetters,
-                    chosenLangInfo.suppressTokens,
-                    experimental
-            );
-            Log.i("UHO_Captions", "Start!");
-
-            //String fullText = "";
-            //Long lastCallbackTime = System.currentTimeMillis();
-
-            int truncIndex = 0;
-            String truncFullText = "";
-            String prevTruncFullText = "";
-            long lastSoundTime = System.currentTimeMillis();
-
-            boolean useMicrophone;
-            boolean prevUseMicrophone;
+            boolean hasError = false;
             AudioRecord audioRecord = null;
-            AudioManager audioManager = (AudioManager)getSystemService(Context.AUDIO_SERVICE);
-            useMicrophone = shouldUseMicrophone(audioManager);
-            prevUseMicrophone = !useMicrophone; // this will trigger first initAudioRecord
-            Log.i("UHO_Captions", "useMicrophone = " + useMicrophone);
 
-            boolean firstTimeDiff = false; //true;
+            try {
+                // The code will assume that if we run using media projection, we already have a valid token (mediaProjection variable)
+                //boolean useMicrophone = prefs.getBoolean("useMicrophone", SettingsActivity.defaultUseMicrophone);
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); //THREAD_PRIORITY_FOREGROUND);
+                sendMainActivityBroadcastMessage(MainActivity.MSG_STARTED);
 
-            int prevFontSize, currFontSize;
-            prevFontSize = currFontSize = prefs.getInt("fontSetting", SettingsActivity.defaultFontSetting);
-            while (!mainThreadStopSignal) {
-                currFontSize = prefs.getInt("fontSetting", SettingsActivity.defaultFontSetting);
-                if(currFontSize != prevFontSize)
-                    resetLayout(false);
-                prevFontSize = currFontSize;
+                Log.i(App.TAG, "Creating window");
+                createLayout();
+                Log.i(App.TAG, "Created");
 
-                useMicrophone = shouldUseMicrophone(audioManager);
-                if(useMicrophone != prevUseMicrophone) {
-                    // stop recording if its already in action
-                    if(audioRecord != null && audioRecord.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
-                        Log.i("UHO_Captions", "Calling stopRecording");
-                        audioRecord.stop();
-                    }
-
-                    try {
-                        audioRecord = initAudioRecord(useMicrophone);
-                    } catch (Exception e) {
-                        nativeStopASR();
-                        cleanup();
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
-                        return;
-                    }
-
-                    if(audioRecord == null) {   // added null check
-                        nativeStopASR();
-                        cleanup();
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
-                        return;
-                    }
-
-                    Log.i("UHO_Captions", "Calling startRecording");
-                    try {
-                        audioRecord.startRecording();
-                    } catch (IllegalStateException e) {
-                        Log.i("UHO_Captions", "Exception message: " + Objects.requireNonNull(e.getMessage()));
-                        nativeStopASR();
-                        cleanup();
-                        sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
-                        return;
-                    }
-                }
-                prevUseMicrophone = useMicrophone;
-
-                if(audioRecord == null) {
-                    nativeStopASR();
+                /*if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
                     cleanup();
                     sendMainActivityBroadcastMessage(MainActivity.MSG_STARTERROR);
                     return;
+                }*/
+
+                if (ActivityCompat.checkSelfPermission(getApplicationContext(), android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    hasError = true;
+                    return;
                 }
 
-                float[] buff = new float[800];
-                int numRead = audioRecord.read(buff, 0, buff.length, AudioRecord.READ_BLOCKING);
-                if(numRead < 0) {
-                    break;  // exit loop and stop all
-                } else if(numRead == 0) {
-                    try {
-                        Thread.sleep(10);
-                        continue;
-                    } catch (InterruptedException e) {
-                        break;  // exit loop and stop all
-                    }
-                }
+                //AssetManager assetManager = getResources().getAssets();
+                AssetManager assetManager = ((App) getApplication()).getAssetManager();
 
-                float[] addBuff = buff;
-                if (numRead < buff.length)
-                    addBuff = Arrays.copyOfRange(buff, 0, numRead);
-                nativeAddNewAudio(addBuff);
+                Log.i(App.TAG, String.format("assetManager is %s", (assetManager == null) ? "null" : "OK"));
 
-                String nativeFullText = nativeGetNewText();
-                //Log.i("UHO_Captions", String.format("[mainThreadRunnable] nativeFullText = \"%s\"", nativeFullText));
+                Log.i(App.TAG, "Starting...");
+                // ASR start
 
-                // new code
-                //if(nativeFullText.isEmpty())
-                //    onNewTextReset();
-                // ####################
-
-
-                nativeFullText = nativeFullText.replace("*", "");
-
-                onNewText(nativeFullText);
-                nativeFullText = incFullText;
-
-                truncIndex = Math.clamp(truncIndex, 0, nativeFullText.length());
-                //Log.i("UHO_Captions", String.format("[mainThreadRunnable] truncIndex = %d", truncIndex));
-                truncFullText = nativeFullText.substring(truncIndex);
-                //Log.i("UHO_Captions", String.format("[mainThreadRunnable] truncFullText = %s", truncFullText));
-                // If 10 seconds of silence, hide captions
-                if(!truncFullText.equals(prevTruncFullText))
-                    lastSoundTime = System.currentTimeMillis();
-                long currTime = System.currentTimeMillis();
-                double timeDiff = (double) (currTime - lastSoundTime) / 1000.0;
-
-                if(timeDiff >= 10.0) {
-                    truncFullText = "";
-                    truncIndex = nativeFullText.length();
-
-                    if(firstTimeDiff) {
-                        nativeResetText();  // make sure this isn't called every time timeDiff is >= 10
-                        firstTimeDiff = false;
-                    }
-                    showCaptions3(false);
-                } else {
-                    if(!firstTimeDiff)
-                        firstTimeDiff = true;
-
-                    showCaptions3(true);
-                }
-
-                prevTruncFullText = truncFullText;
-
-                MyRunnable myRunnable;
-
-                synchronized (layoutLock) {
-                    if(layout == null || layoutParams == null)
+                // Find out which language we're starting ASR for
+                SharedPreferences preferences = getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE);
+                String assetName = preferences.getString("assetName", MainActivity.DEFAULT_CHOSEN_ASSET);
+                MainActivity.LanguageInfo chosenLangInfo = MainActivity.langInfo.get(0);
+                for (MainActivity.LanguageInfo langInfo : MainActivity.langInfo) {
+                    if (langInfo.assetName.equals(assetName)) {
+                        chosenLangInfo = langInfo;
                         break;
-                    myRunnable = new MyRunnable(truncFullText);
-                }
-                mHandler.post(myRunnable);
-                try {
-                    myRunnable.latch.await();
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
+                    }
                 }
 
-                truncIndex += myRunnable.lastNonAlphaCharPos;
+                String fullAsrModelPath = "";
+                String fullAsrVocabPath = "";
+                String fullPncModelPath = "";
+                String fullPncVocabPath = "";
 
-                /*
-                // Get new text and save into fullText. In case we got empty text for last 10 seconds, clear text.
-                String text = nativeGetNewText();
-                Long time = System.currentTimeMillis();
-                if(!text.isEmpty())
-                    lastCallbackTime = time;
-                if(time - lastCallbackTime > 10*1000)
-                    fullText = "";
-                else
-                    fullText += text;
-
-                if(PrintoutActivity.active) {
-                    fullText = "";  // this hides captions
-                    if (!text.isEmpty())
-                        sendPrintoutBroadcastMessage(text);
+                if (chosenLangInfo.installTime) {
+                    fullAsrModelPath = chosenLangInfo.asrModelPath;
+                    fullAsrVocabPath = chosenLangInfo.asrVocabPath;
+                    if (chosenLangInfo.punctuate) {
+                        fullPncModelPath = chosenLangInfo.pncModelPath;
+                        fullPncVocabPath = chosenLangInfo.pncVocabPath;
+                    }
                 } else {
-                    fullText = fullText.replace("*", "");   // don't display * (used as indicator for newline in printout textview)
+                    Context applicationContext = getApplicationContext();
+                    AssetPackManager assetPackManager = AssetPackManagerFactory.getInstance(applicationContext);
+                    AssetPackLocation location = assetPackManager.getPackLocation(chosenLangInfo.assetName);
+                    if (location == null) {
+                        hasError = true;
+                        return;
+                    }
+                    String assetLocation = location.assetsPath();
+
+                    {
+                        File f = new File(assetLocation, chosenLangInfo.asrModelPath);
+                        fullAsrModelPath = f.getAbsolutePath();
+                    }
+
+                    {
+                        File f = new File(assetLocation, chosenLangInfo.asrVocabPath);
+                        fullAsrVocabPath = f.getAbsolutePath();
+                    }
+
+                    if (chosenLangInfo.punctuate) {
+                        File f = new File(assetLocation, chosenLangInfo.pncModelPath);
+                        fullPncModelPath = f.getAbsolutePath();
+                    }
+
+                    if (chosenLangInfo.punctuate) {
+                        File f = new File(assetLocation, chosenLangInfo.pncVocabPath);
+                        fullPncVocabPath = f.getAbsolutePath();
+                    }
                 }
 
-                MyRunnable myRunnable = new MyRunnable(fullText, layout);
-                mHandler.post(myRunnable);
-                try {
-                    myRunnable.latch.await();
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
+                boolean experimental = preferences.getBoolean("enableExperimental", false);
+
+                // ASR start
+                Log.i(App.TAG, "Calling nativeStartASR:" + "\n" + fullAsrModelPath + "\n" + fullAsrVocabPath + "\n" + fullPncModelPath + "\n" + fullPncVocabPath);
+                nativeStartASR(
+                        assetManager,
+                        fullAsrModelPath,
+                        fullAsrVocabPath,
+                        fullPncModelPath,
+                        fullPncVocabPath,
+                        chosenLangInfo.installTime,
+                        chosenLangInfo.isConformer,
+                        chosenLangInfo.timeBias,
+                        chosenLangInfo.unspacedText,
+                        chosenLangInfo.punctuate,
+                        chosenLangInfo.pncTokType.ordinal(),
+                        chosenLangInfo.pncSymbols,
+                        chosenLangInfo.pncUseCapitalLetters,
+                        chosenLangInfo.suppressTokens,
+                        experimental
+                );
+                Log.i(App.TAG, "Start!");
+
+                //String fullText = "";
+                //Long lastCallbackTime = System.currentTimeMillis();
+
+                int truncIndex = 0;
+                String truncFullText = "";
+                String prevTruncFullText = "";
+                long lastSoundTime = System.currentTimeMillis();
+
+                boolean useMicrophone;
+                boolean prevUseMicrophone;
+                AudioManager audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                useMicrophone = shouldUseMicrophone(audioManager);
+                prevUseMicrophone = !useMicrophone; // this will trigger first initAudioRecord
+                Log.i(App.TAG, "useMicrophone = " + useMicrophone);
+
+                boolean firstTimeDiff = false; //true;
+
+                int prevFontSize, currFontSize;
+                prevFontSize = currFontSize = prefs.getInt("fontSetting", SettingsActivity.defaultFontSetting);
+                //while (!mainThreadStopSignal) {
+                while (!Thread.interrupted()) {
+                    currFontSize = prefs.getInt("fontSetting", SettingsActivity.defaultFontSetting);
+                    if (currFontSize != prevFontSize) {
+                        mHandler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                resetLayout(false, true, false, false);
+                            }
+                        });
+                    }
+                    prevFontSize = currFontSize;
+
+                    useMicrophone = shouldUseMicrophone(audioManager);
+                    if (useMicrophone != prevUseMicrophone) {
+                        // stop recording if its already in action
+                        if (audioRecord != null && audioRecord.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                            Log.i(App.TAG, "Calling stopRecording");
+                            try {
+                                audioRecord.stop();
+                            } catch (Exception e) {
+                                hasError = true;
+                                return;
+                            }
+                            audioRecord.release();
+                            audioRecord = null;
+                        }
+
+                        try {
+                            audioRecord = initAudioRecord(useMicrophone);
+                        } catch (Exception e) {
+                            hasError = true;
+                            return;
+                        }
+
+                        if (audioRecord == null) {   // added null check
+                            hasError = true;
+                            return;
+                        }
+
+                        Log.i(App.TAG, "Calling startRecording");
+                        try {
+                            audioRecord.startRecording();
+                        } catch (IllegalStateException e) {
+                            Log.i(App.TAG, "Exception message: " + Objects.requireNonNull(e.getMessage()));
+                            hasError = true;
+                            return;
+                        }
+                    }
+                    prevUseMicrophone = useMicrophone;
+
+                    if (audioRecord == null) {
+                        hasError = true;
+                        return;
+                    }
+
+                    float[] buff = new float[800];
+                    int numRead = audioRecord.read(buff, 0, buff.length, AudioRecord.READ_BLOCKING);
+                    if (numRead < 0) {
+                        break;  // exit loop and stop all
+                    } else if (numRead == 0) {
+                        try {
+                            Thread.sleep(10);
+                            continue;
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            break;  // exit loop and stop all
+                        }
+                    }
+
+                    float[] addBuff = buff;
+                    if (numRead < buff.length)
+                        addBuff = Arrays.copyOfRange(buff, 0, numRead);
+                    nativeAddNewAudio(addBuff);
+
+                    String nativeFullText = nativeGetNewText();
+                    //Log.i(App.TAG, String.format("[mainThreadRunnable] nativeFullText = \"%s\"", nativeFullText));
+
+                    nativeFullText = nativeFullText.replace("*", "");
+
+                    onNewText(nativeFullText);
+                    nativeFullText = incFullText;
+
+                    truncIndex = Math.clamp(truncIndex, 0, nativeFullText.length());
+                    //Log.i(App.TAG, String.format("[mainThreadRunnable] truncIndex = %d", truncIndex));
+                    truncFullText = nativeFullText.substring(truncIndex);
+                    //Log.i(App.TAG, String.format("[mainThreadRunnable] truncFullText = %s", truncFullText));
+                    // If 10 seconds of silence, hide captions
+                    if (!truncFullText.equals(prevTruncFullText))
+                        lastSoundTime = System.currentTimeMillis();
+                    long currTime = System.currentTimeMillis();
+                    double timeDiff = (double) (currTime - lastSoundTime) / 1000.0;
+
+                    if (timeDiff >= 10.0) {
+                        truncFullText = "";
+                        truncIndex = nativeFullText.length();
+
+                        if (firstTimeDiff) {
+                            nativeResetText();  // make sure this isn't called every time timeDiff is >= 10
+                            firstTimeDiff = false;
+                        }
+                        showCaptions3(false);
+                    } else {
+                        if (!firstTimeDiff)
+                            firstTimeDiff = true;
+
+                        showCaptions3(true);
+                    }
+
+                    prevTruncFullText = truncFullText;
+
+                    MyRunnable myRunnable;
+
+                    synchronized (layoutLock) {
+                        if (fullStop || layout == null || layoutParams == null)
+                            break;
+                        myRunnable = new MyRunnable(MainService.this, truncFullText);
+                    }
+
+                    mHandler.post(myRunnable);
+                    try {
+                        myRunnable.latch.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                        //throw new RuntimeException(e);
+                    }
+
+                    truncIndex += myRunnable.lastNonAlphaCharPos;
                 }
 
-                fullText = myRunnable.myFullText;*/
+                // Cleanup and exit
 
-                //Log.i("UHO_Captions", String.format("Buff[0] = %.4f", buff[0]));
+                Log.i(App.TAG, "[mainThreadRunnable] outside loop, calling cleanup code");
+                if (audioRecord != null) {
+                    try {
+                        audioRecord.stop();
+                    } catch (IllegalStateException e) {
+                        e.printStackTrace();
+                    }
+                    audioRecord.release();
+                    audioRecord = null;
+                }
+            } catch (Throwable t) {
+                Log.e(App.TAG, "Unhandled exception in mainThreadRunnable", t);
+                hasError = true;
+            } finally {
+                if (audioRecord != null) {
+                    try { audioRecord.stop(); } catch (Exception ignored) {}
+                    try { audioRecord.release(); } catch (Exception ignored) {}
+                    audioRecord = null;
+                }
+                try { nativeStopASR(); } catch (Exception ignored) { }
+                cleanup();
+                sendMainActivityBroadcastMessage(hasError?MainActivity.MSG_STARTERROR:MainActivity.MSG_STOPPED);
             }
-
-            // Cleanup and exit
-
-            if(audioRecord != null)
-                audioRecord.stop();
-            nativeStopASR();
-            cleanup();
-            sendMainActivityBroadcastMessage(MainActivity.MSG_STOPPED);
         }
     };
 
@@ -1663,7 +1550,7 @@ public class MainService extends AccessibilityService {
         double elapsedSeconds = (double)(systemTimeCurr - systemTimePrev)/1.0e9;
         systemTimePrev = systemTimeCurr;
 
-        //Log.i("UHO_Captions", "parseNewText");
+        //Log.i(App.TAG, "parseNewText");
         onNewTextHandler(text, (float)elapsedSeconds);
     }
 
@@ -1674,14 +1561,6 @@ public class MainService extends AccessibilityService {
         systemTimePrev = System.nanoTime();
         incFullText = "";
     }
-
-    /*
-    int newLen = 0;
-    int prevLen = 0;
-    float endIndex = 0.0f;
-    long systemTimePrev = System.nanoTime();
-    String incFullText = "";
-    */
 
     int newLen = 0;
     int prevLen = 0;
@@ -1697,8 +1576,8 @@ public class MainService extends AccessibilityService {
         float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
         float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
 
-        //Log.i("UHO4", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
-        //Log.i("UHO4", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
+        //Log.i(App.TAG, String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
+        //Log.i(App.TAG, String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
 
         newLen = fullText.length();
         if (newLen < prevLen) {
@@ -1708,7 +1587,7 @@ public class MainService extends AccessibilityService {
 
         float lettersPerSec;
         if (newLen == prevLen) {
-            //Log.i("UHO4", String.format("newLen = prevLen\n", timeElapsedSeconds));
+            //Log.i(App.TAG, String.format("newLen = prevLen\n", timeElapsedSeconds));
             lettersPerSec = prevLettersPerSec; //maxLettersPerSecond;
         }
         else {
@@ -1716,105 +1595,27 @@ public class MainService extends AccessibilityService {
             //secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
             secondsPerLetter = Math.clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);	// in [sec]
             lettersPerSec = 1.0f / secondsPerLetter;
-            //Log.i("UHO4", String.format("lettersPerSec = %.3f\n", lettersPerSec));
+            //Log.i(App.TAG, String.format("lettersPerSec = %.3f\n", lettersPerSec));
             prevLettersPerSec = lettersPerSec;
         }
 
         //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
         float letterIncrement = timeElapsedSeconds * lettersPerSec;
-        //Log.i("UHO4", "letterIncrement = " + letterIncrement);
+        //Log.i(App.TAG, "letterIncrement = " + letterIncrement);
 
         endIndex += letterIncrement;
 
         if (endIndex >= (float)prevLen) {
             prevLen = newLen;
         }
-        //Log.i("UHO4", "endIndex = " + endIndex);
-        //Log.i("UHO4", "prevLen=" + prevLen + "  newLen=" + newLen);
+        //Log.i(App.TAG, "endIndex = " + endIndex);
+        //Log.i(App.TAG, "prevLen=" + prevLen + "  newLen=" + newLen);
 
         endIndex = Math.clamp(endIndex, 0.0f, (float)newLen);
 
         int tmp = (int)endIndex;
         incFullText = fullText.substring(0, tmp);
     }
-
-    /*void onNewTextHandler(String fullText, float timeElapsedSeconds) {
-        int minLettersPerSecond = 5;	// config
-        int maxLettersPerSecond = 100;	// config
-        float normalSecondsPerUpdate = nativeGetTimeASR(); //0.6f;	// config
-        float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
-        float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
-
-        Log.i("UHO_Captions", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
-        Log.i("UHO_Captions", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
-
-        newLen = fullText.length();
-        if (newLen < prevLen) {
-            prevLen = newLen;
-            endIndex = (float)newLen;
-        }
-
-        float lettersPerSec;
-        if (newLen == prevLen) {
-            lettersPerSec = maxLettersPerSecond;
-        }
-        else {
-            float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
-            //secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
-            secondsPerLetter = Math.clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);
-            lettersPerSec = 1.0f / secondsPerLetter;
-            Log.i("UHO_Captions", String.format("lettersPerSec = %.3f\n", lettersPerSec));
-        }
-
-        //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
-        float letterIncrement = timeElapsedSeconds * lettersPerSec;
-        //Log.i("UHO_Captions", "letterIncrement = " + letterIncrement);
-
-        endIndex += letterIncrement;
-        if (endIndex >= (float)newLen) {
-            endIndex = (float)newLen;
-            prevLen = newLen;
-        }
-
-        int tmp = Math.clamp((int)endIndex, 0, (int)fullText.length());
-        incFullText = fullText.substring(0, tmp);
-    }*/
-    /*void onNewTextHandler(String fullText, float timeElapsedSeconds) {
-        int minLettersPerSecond = 10;	// config
-        int maxLettersPerSecond = 100;	// config
-        float normalSecondsPerUpdate = nativeGetTimeASR(); //0.6f;	// config
-        float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
-        float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
-
-        newLen = fullText.length();
-        if (newLen <= prevLen) {
-            prevLen = newLen;
-            endIndex = newLen;
-        }
-
-        float lettersPerSec;
-        if (newLen == prevLen) {
-            lettersPerSec = minSecondsPerLetter;
-        }
-        else {
-            float secondsPerLetter = normalSecondsPerUpdate / (float)(newLen - prevLen);
-            secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
-            lettersPerSec = 1.0f / secondsPerLetter;
-        }
-        //wprintf(L"lettersPerSec = %.3f\n", lettersPerSec);
-
-        int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
-        //wprintf(L"letterIncrement = %i\n", letterIncrement);
-
-        endIndex += letterIncrement;
-        if (endIndex >= newLen) {
-            endIndex = newLen;
-            prevLen = newLen;
-        }
-
-        int tmp = Math.clamp(endIndex, 0, (int)fullText.length());
-        incFullText = fullText.substring(0, tmp);
-    }*/
 
     public boolean isTablet(Context context) {  // suggested by GPT
         return (context.getResources().getConfiguration().screenLayout
@@ -1832,17 +1633,18 @@ public class MainService extends AccessibilityService {
 
     }
 
-    int numRemoveLast = 0;
-
     // Runnable that truncates full captions' text to 2 lines and updates the textView
-    public class MyRunnable implements Runnable {
+    public static class MyRunnable implements Runnable {
+        private final WeakReference<MainService> serviceRef;
+
         int lastNonAlphaCharPos = 0;
         int lastNonAlphaCharPos2 = 0;
         String myFullText;
         CountDownLatch latch = new CountDownLatch(1);
 
-        public MyRunnable(String myFullText) {
+        public MyRunnable(MainService service, String myFullText) {
             super();
+            serviceRef = new WeakReference<>(service);
             this.myFullText = myFullText;
         }
 
@@ -1909,48 +1711,55 @@ public class MainService extends AccessibilityService {
 
         @Override
         public void run() {
-            TextView textView;
-            int layoutParamsWidth;
-            synchronized (layoutLock) {
-                if(layout == null || layoutParams == null)
+            try {
+                TextView textView;
+                int layoutParamsWidth;
+                MainService service = serviceRef.get();
+                if (service == null) {
                     return;
-
-                textView = layout.findViewById(R.id.textview_transcription);
-                layoutParamsWidth = layoutParams.width;
-            }
-
-            textView.setText(this.myFullText);
-
-            int widthMeasureSpec = View.MeasureSpec.makeMeasureSpec(layoutParamsWidth, View.MeasureSpec.EXACTLY);
-            int heightMeasureSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
-            textView.measure(widthMeasureSpec, heightMeasureSpec);
-
-            //Log.i("UHO_Captions", String.format("getNumLines=%d, textView.getLineCount=%d\n", getNumLines(), textView.getLineCount()));
-
-            if(textView.getLineCount() > getNumLines()) {
-                Log.i("UHO_Captions", "LINE COUNT > getNumLines()!");
-                lastNonAlphaCharPos = 0;    // added this on 24.8.2026
-
-                for(int i = 0; i < this.myFullText.length(); i++) {
-                    String subText = this.myFullText.substring(0, i + 1);
-                    textView.setText(subText);
-                    textView.measure(widthMeasureSpec, heightMeasureSpec);
-
-                    int c = subText.codePointAt(subText.length() - 1);
-                    if (!Character.isAlphabetic(c) || isUnspacedCharLanguage(c))
-                        lastNonAlphaCharPos = i;
-
-                    //Log.i("UHO_Captions", String.format("at %d, isUnspacedCharLanguage is %s", i, isUnspacedCharLanguage(subText.codePointAt(subText.length() - 1))?"TRUE":"FALSE"));
-
-                    if(textView.getLineCount() >= 2)
-                        break;
                 }
 
-                this.myFullText = this.myFullText.substring(lastNonAlphaCharPos);
-            }
+                synchronized (service.layoutLock) {
+                    if (service.fullStop || service.layout == null || service.layoutParams == null) {
+                        return;
+                    }
 
-            textView.setText(this.myFullText);
-            this.latch.countDown();
+                    textView = service.layout.findViewById(R.id.textview_transcription);
+                    layoutParamsWidth = service.layoutParams.width;
+                }
+
+                textView.setText(this.myFullText);
+
+                int widthMeasureSpec = View.MeasureSpec.makeMeasureSpec(layoutParamsWidth, View.MeasureSpec.EXACTLY);
+                int heightMeasureSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+                textView.measure(widthMeasureSpec, heightMeasureSpec);
+
+                //Log.i(App.TAG, String.format("getNumLines=%d, textView.getLineCount=%d\n", getNumLines(), textView.getLineCount()));
+
+                if (textView.getLineCount() > service.getNumLines()) {
+                    Log.i(App.TAG, "LINE COUNT > getNumLines()!");
+                    lastNonAlphaCharPos = 0;    // added this on 24.8.2026
+
+                    for (int i = 0; i < this.myFullText.length(); i++) {
+                        String subText = this.myFullText.substring(0, i + 1);   // TODO increase by length of subtext instead of i++
+                        textView.setText(subText);
+                        textView.measure(widthMeasureSpec, heightMeasureSpec);
+
+                        int c = subText.codePointAt(subText.length() - 1);  // TODO test Character.codePointBefore
+                        if (!Character.isAlphabetic(c) || isUnspacedCharLanguage(c))
+                            lastNonAlphaCharPos = i;
+
+                        if (textView.getLineCount() >= 2)
+                            break;
+                    }
+
+                    this.myFullText = this.myFullText.substring(lastNonAlphaCharPos);
+                }
+
+                textView.setText(this.myFullText);
+            } finally {
+                this.latch.countDown();
+            }
         }
     }
 

@@ -18,7 +18,7 @@ public class ClearTaskActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        Log.i("UHO_Captions", "ClearTaskActivity initiating stop.");
+        Log.i(App.TAG, "ClearTaskActivity initiating stop.");
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             finishAndRemoveTask();

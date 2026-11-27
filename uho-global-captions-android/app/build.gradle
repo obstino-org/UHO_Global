@@ -27,8 +27,8 @@ android {
         applicationId 'com.obstino.uho_captions'
         minSdk 29   // MediaProjection audio capture was introduced in API level 29
         targetSdk 36
-        versionCode 21
-        versionName "Build 21"
+        versionCode 23
+        versionName "Build 23"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 

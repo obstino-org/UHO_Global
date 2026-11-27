@@ -20,13 +20,21 @@ import androidx.work.WorkManager;
 
 import com.github.anrwatchdog.ANRWatchDog;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
 public class App extends Application {
     public static final String CHANNEL_ID = "uhoGlobalServiceChannel";
+    public static final String TAG = "UHO_Captions";
     volatile private static boolean appInForeground = false;
     //public static boolean flagCancelUniqueWork = true;
 
     volatile private AssetManager globalAssetManager;
     volatile static public boolean downloaderJustFinished = false;
+
+    // service running state and last timestamp heartbeat
+    volatile static public AtomicBoolean serviceRunning = new AtomicBoolean(false);
+    volatile static public AtomicLong heartbeat = new AtomicLong(0);
 
     // Used to load the 'uho_captions' library on application startup.
     static {

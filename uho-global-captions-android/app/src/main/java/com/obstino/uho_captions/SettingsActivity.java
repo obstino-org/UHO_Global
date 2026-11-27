@@ -150,13 +150,13 @@ public class SettingsActivity extends AppCompatActivity {
                                 "Are you sure that you want to completely shut down the app?\n" +
                                 "In such case it will need to be reenabled in accessibility settings the next time you run it.")
                         .setPositiveButton("Yes", (dialog, which) -> {
-                            Log.i("UHO_Captions", "Full shutdown triggered");
-                            if(isAccessibilityServiceRunning(getApplicationContext(), MainService.class) && isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
-                                Log.i("UHO_Captions", "Inside SettingsActivity sending MSG_FORCESTOP");
+                            Log.i(App.TAG, "Full shutdown triggered");
+                            if(isAccessibilityServiceRunning() && isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
+                                Log.i(App.TAG, "Inside SettingsActivity sending MSG_FORCESTOP");
                                 sendBroadcastMessage(MainActivity.MSG_FORCESTOP);
                             }
                             else {
-                                Log.i("UHO_Captions", "Inside SettingsActivity returning RESULT_EXIT");
+                                Log.i(App.TAG, "Inside SettingsActivity returning RESULT_EXIT");
                                 setResult(MainActivity.RESULT_EXIT);
                                 finish();
                             }
@@ -197,7 +197,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         //if(!isAccessibilityServiceRunning())
         //    checkBox.setEnabled(true);
-        if(!isAccessibilityServiceRunning(getApplicationContext(), MainService.class) || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
+        if(!isAccessibilityServiceRunning() || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
             enableCheckBox = true;
         else
             sendBroadcastMessage(MainActivity.MSG_GETSTARTSTATE);
@@ -216,12 +216,12 @@ public class SettingsActivity extends AppCompatActivity {
         try {
             LocalBroadcastManager.getInstance(getApplicationContext()).unregisterReceiver(myBroadcastReceiver);
         } catch (IllegalArgumentException e) {
-            Log.i("UHO_Captions", "[SettingsActivity] unregisterReceiver exception");
+            Log.i(App.TAG, "[SettingsActivity] unregisterReceiver exception");
         }
     }
 
     void sendBroadcastMessage(int msg) {
-        if(!isAccessibilityServiceRunning(getApplicationContext(), MainService.class) || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
+        if(!isAccessibilityServiceRunning() || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
             return;
 
         //Intent serviceIntent = new Intent(getApplicationContext(), MainService.class);

@@ -32,6 +32,7 @@ import androidx.appcompat.app.AlertDialog;
 
 import android.Manifest;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.ActivityManager;
 import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
@@ -96,6 +97,7 @@ import com.obstino.uho_captions.Downloader;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -249,13 +251,13 @@ public class MainActivity extends AppCompatActivity {
 
     AlertDialog downloadAlertDialog;
 
-    MyBroadcastReceiver myBroadcastReceiver = new MyBroadcastReceiver();
+    MyBroadcastReceiver myBroadcastReceiver;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        Log.i("UHO_Captions", "onCreate");
+        Log.i(App.TAG, "onCreate");
 
         if (!isTaskRoot()) {    // (source: https://stackoverflow.com/a/16447508)
             // Android launched another instance of the root activity into an existing task
@@ -264,6 +266,8 @@ public class MainActivity extends AppCompatActivity {
             finish();
             return;
         }
+
+        myBroadcastReceiver = new MyBroadcastReceiver(this);
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
@@ -436,14 +440,14 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
-        Log.i("UHO_Captions", "onPause");
+        Log.i(App.TAG, "onPause");
     }
 
     @Override
     protected void onResume() { // called after onCreate and also whenever activity resumed
         super.onResume();
 
-        Log.i("UHO_Captions", "onResume");
+        Log.i(App.TAG, "onResume");
 
         isDownloadActive(new DownloadInfoHandler() {
             @Override
@@ -458,13 +462,13 @@ public class MainActivity extends AppCompatActivity {
             shouldExitActivity = false;
             finishAndRemoveTask();  //finish();
 
-            Log.i("UHO_Captions", "onActivityResult: calling workManager.cancelUniqueWork");
+            Log.i(App.TAG, "onActivityResult: calling workManager.cancelUniqueWork");
             WorkManager workManager = WorkManager.getInstance(getApplicationContext());
             Operation op = workManager.cancelUniqueWork(uniqueWorkName);
             op.getResult().addListener(new Runnable() {
                 @Override
                 public void run() {
-                    Log.i("UHO_Captions", "cancelUniqueWork returned, calling System.exit(0) soon");
+                    Log.i(App.TAG, "cancelUniqueWork returned, calling System.exit(0) soon");
                     mHandler.postDelayed(new Runnable() {
                         @Override
                         public void run() {
@@ -477,14 +481,14 @@ public class MainActivity extends AppCompatActivity {
         }
 
         if(!requestingAllPermissions) {
-            Log.i("UHO_Captions", "[onResume] requestingAllPermissions is false");
+            Log.i(App.TAG, "[onResume] requestingAllPermissions is false");
             // code which basically updates Start/Stop button text
-            if (!isAccessibilityServiceRunning(getApplicationContext(), MainService.class) || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
-                Log.i("UHO_Captions", "[onResume] calling praseMessage(MSG_STOPPED)");
+            if (!isAccessibilityServiceRunning() || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
+                Log.i(App.TAG, "[onResume] calling praseMessage(MSG_STOPPED)");
                 myBroadcastReceiver.parseMessage(MSG_STOPPED);
             }
             else {
-                Log.i("UHO_Captions", "[onResume] calling sendBroadcastMessage");
+                Log.i(App.TAG, "[onResume] calling sendBroadcastMessage");
                 mHandler.postDelayed(new Runnable() {
                     @Override
                     public void run() {
@@ -493,7 +497,7 @@ public class MainActivity extends AppCompatActivity {
                 }, 800);
             }
         } else {
-            Log.i("UHO_Captions", "[onResume] requestingAllPermissions is true");
+            Log.i(App.TAG, "[onResume] requestingAllPermissions is true");
         }
     }
 
@@ -510,7 +514,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     void initDisableWidgets() {
-        Log.i("UHO_Captions", "[initDisableWidgets] disabling");
+        Log.i(App.TAG, "[initDisableWidgets] disabling");
         // disable dropdown
         disableDropdown();
         // set initial start button text, disable it, and set it to visible
@@ -541,7 +545,7 @@ public class MainActivity extends AppCompatActivity {
 
         SharedPreferences.Editor ed = prefs.edit();
         ed.putString("assetName", newAssetName);
-        Log.i("UHO_Captions", "inside setSelectionNotDownloaded. Putting " + newAssetName + " into shared prefs");
+        Log.i(App.TAG, "inside setSelectionNotDownloaded. Putting " + newAssetName + " into shared prefs");
         ed.apply();
 
         setSelected();
@@ -560,7 +564,7 @@ public class MainActivity extends AppCompatActivity {
                 WorkInfo workInfo = workInfos.get(0);
                 switch (workInfo.getState()) {
                     case ENQUEUED:
-                        Log.i("UHO_Captions", "[listLiveData:onChanged] ENQUEUED");
+                        Log.i(App.TAG, "[listLiveData:onChanged] ENQUEUED");
                         showDownloading(true);
                         updateProgressBar(0);
                         textViewDownloading.setText("Downloading language (" + 0 + "%)");
@@ -569,7 +573,7 @@ public class MainActivity extends AppCompatActivity {
                         showDownloading(true);
                         Data progress = workInfo.getProgress();
                         int value = progress.getInt(Downloader.PROGRESS, 0);
-                        Log.i("UHO_Captions", "download percentage = " + value);
+                        Log.i(App.TAG, "download percentage = " + value);
                         updateProgressBar(value);
                         textViewDownloading.setText("Downloading language (" + value + "%)");
                         break;
@@ -578,7 +582,7 @@ public class MainActivity extends AppCompatActivity {
                     case CANCELLED:
                         if(App.downloaderJustFinished) {
                             App.downloaderJustFinished = false;
-                            Log.i("UHO_Captions", "download error: " + workInfo.getState().toString());
+                            Log.i(App.TAG, "download error: " + workInfo.getState().toString());
                             showDownloading(false);
                             setSelectionNotDownloaded();
                             Toast.makeText(getApplicationContext(), "Error downloading: " + workInfo.getState().toString(), Toast.LENGTH_LONG).show();
@@ -591,7 +595,7 @@ public class MainActivity extends AppCompatActivity {
                             //SharedPreferences.Editor ed = prefs.edit();
                             //ed.putBoolean("DownloadJustFinished", false);
                             //ed.apply();
-                            Log.i("UHO_Captions", "download just finished and successful");
+                            Log.i(App.TAG, "download just finished and successful");
                             showDownloading(false);
                             Toast.makeText(getApplicationContext(), "Download finished, press START to begin", Toast.LENGTH_SHORT).show();
                             conditionallyShowDeleteAsset();
@@ -608,13 +612,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     void conditionallyDownloadAssets(int dropdownPos) {
-        Log.i("UHO_Captions", "selected language position = " + dropdownPos);
+        Log.i(App.TAG, "selected language position = " + dropdownPos);
         LanguageInfo li = langInfo.get(dropdownPos);
 
         if(isAssetPackInstalled(li.assetName)) {
             SharedPreferences.Editor ed = prefs.edit();
             ed.putString("assetName", li.assetName);
-            Log.i("UHO_Captions", "inside onItemClick. Putting " + li.assetName + " into shared prefs");
+            Log.i(App.TAG, "inside onItemClick. Putting " + li.assetName + " into shared prefs");
             ed.apply();
 
             conditionallyShowDeleteAsset();
@@ -631,7 +635,7 @@ public class MainActivity extends AppCompatActivity {
                     public void onClick(DialogInterface dialog, int which) {
                         SharedPreferences.Editor ed = prefs.edit();
                         ed.putString("assetName", li.assetName);
-                        Log.i("UHO_Captions", "inside onItemClick. Putting " + li.assetName + " into shared prefs");
+                        Log.i(App.TAG, "inside onItemClick. Putting " + li.assetName + " into shared prefs");
                         ed.apply();
 
                         createDownloadWorker(li.assetName);
@@ -672,7 +676,7 @@ public class MainActivity extends AppCompatActivity {
             // todo show hide buttonStart
             buttonStart.setEnabled(true);
         } else {
-            Log.i("UHO_Captions", "deleting, setting disabled");
+            Log.i(App.TAG, "deleting, setting disabled");
             disableDropdown();
             // todo show hide buttonStart
             //buttonStart.setEnabled(false);
@@ -726,14 +730,14 @@ public class MainActivity extends AppCompatActivity {
 
     void showDownloading(boolean downloading) {
         if(downloading) {
-            Log.i("UHO_Captions", "downloading, setting disabled");
+            Log.i(App.TAG, "downloading, setting disabled");
             disableDropdown();
             buttonStart.setVisibility(View.GONE);
             buttonCancelDownload.setVisibility(View.VISIBLE);
             textViewDownloading.setVisibility(View.VISIBLE);
             progressBarDownload.setVisibility(View.VISIBLE);
         } else {
-            Log.i("UHO_Captions", "setting enabled");
+            Log.i(App.TAG, "setting enabled");
             enableDropdown();
             buttonStart.setVisibility(View.VISIBLE);
             buttonCancelDownload.setVisibility(View.GONE);
@@ -743,7 +747,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     void createDownloadWorker(String packName) {
-        Log.i("UHO_Captions", "Creating download Worker");
+        Log.i(App.TAG, "Creating download Worker");
 
         //SharedPreferences.Editor ed = prefs.edit();
         //ed.putBoolean("DownloadJustFinished", false);
@@ -898,16 +902,16 @@ public class MainActivity extends AppCompatActivity {
                         downloadInfoHandler.callback(DownloadInfoHandler.ActiveType.active);
                         //Data progress = workInfo.getProgress();
                         //int value = progress.getInt(Downloader.PROGRESS, 0);
-                        //Log.i("UHO_Captions", "download percentage = " + value);
+                        //Log.i(App.TAG, "download percentage = " + value);
                         break;
                     case FAILED:
                     case BLOCKED:
                     case CANCELLED:
-                        //Log.i("UHO_Captions", "download error");
+                        //Log.i(App.TAG, "download error");
                         downloadInfoHandler.callback(DownloadInfoHandler.ActiveType.inactive);
                         break;
                     case SUCCEEDED:
-                        //Log.i("UHO_Captions", "download successful");
+                        //Log.i(App.TAG, "download successful");
                         downloadInfoHandler.callback(DownloadInfoHandler.ActiveType.inactive);
                         break;
                 }
@@ -958,7 +962,7 @@ public class MainActivity extends AppCompatActivity {
 
         if("ACTION_SHOW_AND_START".equals(intent.getAction())) {
             if(downloadAlertDialog != null && downloadAlertDialog.isShowing()) {
-                Log.i("UHO_Captions", "[MainActivity:handleIntent] ACTION_SHOW_AND_START received, but alert is still showing.");
+                Log.i(App.TAG, "[MainActivity:handleIntent] ACTION_SHOW_AND_START received, but alert is still showing.");
                 return;
             }
 
@@ -968,14 +972,14 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
 
-            Log.i("UHO_Captions", "[MainActivity:handleIntent] ACTION_SHOW_AND_START. Calling onStartButtonPressed");
+            Log.i(App.TAG, "[MainActivity:handleIntent] ACTION_SHOW_AND_START. Calling onStartButtonPressed");
             mHandler.postDelayed(new Runnable() {
                 @Override
                 public void run() {
                     onStartButtonPressed();
                 }}, 500);
         } else {
-            Log.i("UHO_Captions", "[MainActivity:handleIntent] End of handleIntent");
+            Log.i(App.TAG, "[MainActivity:handleIntent] End of handleIntent");
         }
     }
 
@@ -983,7 +987,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
 
-        Log.i("UHO_Captions", "[onStart]");
+        Log.i(App.TAG, "[onStart]");
 
         LocalBroadcastManager.getInstance(getApplicationContext()).registerReceiver(myBroadcastReceiver,
                 new IntentFilter(MainActivity.BROADCAST_EVENT_NAME));
@@ -1008,18 +1012,18 @@ public class MainActivity extends AppCompatActivity {
         // Such a message may be MSG_STOPPED, which in turn enables dropdown and other views again, making sure
         // that user can continue interaction even after activity was closed/destroyed.
 
-        Log.i("UHO_Captions", "[onStop] setting requestingAllPermissions = false");
+        Log.i(App.TAG, "[onStop] setting requestingAllPermissions = false");
         requestingAllPermissions = false;
 
         try {
         LocalBroadcastManager.getInstance(getApplicationContext()).unregisterReceiver(myBroadcastReceiver);
         } catch (IllegalArgumentException e) {
-            Log.i("UHO_Captions", "[MainActivity] unregisterReceiver exception");
+            Log.i(App.TAG, "[MainActivity] unregisterReceiver exception");
         }
     }
 
     void onStartButtonPressed() {
-        if(!isAccessibilityServiceRunning(getApplicationContext(), MainService.class) || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
+        if(!isAccessibilityServiceRunning() || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
             myBroadcastReceiver.parseMessage(MSG_CAN_INITSTART);
         else
             sendBroadcastMessage(MainActivity.MSG_CAN_INITSTART);
@@ -1034,6 +1038,8 @@ public class MainActivity extends AppCompatActivity {
         return (MainService.serviceInstance != null);
     }*/
 
+    /*
+    // COMMENTED OUT -- DOESN'T WORK RELIABLY ON SOME DEVICES
     // based on source (renamed function): https://github.com/aosp-mirror/platform_frameworks_base/blob/main/core/java/com/android/internal/accessibility/util/AccessibilityUtils.java
     public static boolean isAccessibilityServiceRunning(Context context, Class<?> serviceClass) {
         ComponentName expectedComponent = new ComponentName(context, serviceClass);
@@ -1047,6 +1053,7 @@ public class MainActivity extends AppCompatActivity {
             ServiceInfo serviceInfo = info.getResolveInfo().serviceInfo;
             if (serviceInfo != null) {
                 ComponentName activeComponent = new ComponentName(serviceInfo.packageName, serviceInfo.name);
+                Log.i(App.TAG, "active component: " + activeComponent.toString() + "\nexpected component: " + expectedComponent.toString());
                 if(activeComponent.equals(expectedComponent)) {
                     return true;
                 }
@@ -1054,12 +1061,25 @@ public class MainActivity extends AppCompatActivity {
         }
 
         return false;
+    }*/
+    public static boolean isAccessibilityServiceRunning() {
+        long heartbeat = App.heartbeat.get();
+        boolean serviceRunningState = App.serviceRunning.get();
+
+        long timeBetweenHeartbeat = System.currentTimeMillis() - heartbeat;
+
+        boolean runningCondition1 = (timeBetweenHeartbeat < 3000);
+        boolean runningCondition2 = (serviceRunningState == true);
+
+        if(runningCondition1 && runningCondition2)
+            return true;
+        else
+            return false;
     }
 
-
     void showEnableAccessibilityService() {
-        if(isAccessibilityServiceRunning(getApplicationContext(), MainService.class) && isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
-            Log.i("UHO_Captions", "Accessibility service already enabled");
+        if(isAccessibilityServiceRunning() && isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
+            Log.i(App.TAG, "Accessibility service already enabled");
             helperOnRequestPermissionsResult(REQUEST_PERMISSION_ACCESSIBILITY);
             return;
         }
@@ -1073,7 +1093,7 @@ public class MainActivity extends AppCompatActivity {
 
         Spanned spannedAlertMessage = Html.fromHtml(alertMessage, FROM_HTML_MODE_LEGACY);
 
-        Log.i("UHO_Captions", "Accessibility service not enabled. Opening settings");
+        Log.i(App.TAG, "Accessibility service not enabled. Opening settings");
         AlertDialog.Builder dlgAlert  = new AlertDialog.Builder(this);
         dlgAlert.setMessage(spannedAlertMessage);
         dlgAlert.setTitle("UHO - permission (accessibility)");
@@ -1115,8 +1135,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     public void sendBroadcastMessage(int msg) {
-        if(!isAccessibilityServiceRunning(getApplicationContext(), MainService.class) || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
-            Log.i("UHO_Captions", "[sendBroadcastMessage] accessibility service not enabled, returning");
+        if(!isAccessibilityServiceRunning() || !isAccessibilityServiceEnabled(getApplicationContext(), MainService.class)) {
+            Log.i(App.TAG, "[sendBroadcastMessage] accessibility service not enabled, returning");
             return;
         }
 
@@ -1127,80 +1147,90 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra("msg", msg);
         //intent.setPackage(getPackageName());
         LocalBroadcastManager.getInstance(getApplicationContext()).sendBroadcast(intent);
-        Log.i("UHO_Captions", "[sendBroadcastMessage] just called sendBroadcast");
+        Log.i(App.TAG, "[sendBroadcastMessage] just called sendBroadcast");
     }
 
-    public class MyBroadcastReceiver extends BroadcastReceiver {
+    public static class MyBroadcastReceiver extends BroadcastReceiver {
+        WeakReference<MainActivity> mainActivityWeakReference;
+
+        MyBroadcastReceiver(MainActivity mainActivity) {
+            mainActivityWeakReference = new WeakReference<>(mainActivity);
+        }
+
         @Override
         public void onReceive(Context context, Intent intent) {
             int msg = intent.getIntExtra("msg", -1);
-            Log.i("UHO_Captions", "parsing msg");
+            Log.i(App.TAG, "parsing msg");
             parseMessage(msg);
-            Log.i("UHO_Captions", "parsed msg");
+            Log.i(App.TAG, "parsed msg");
         }
 
         public void parseMessage(int msg) {
+            MainActivity mainActivity = mainActivityWeakReference.get();
+            if(mainActivity == null || mainActivity.isFinishing() || mainActivity.isDestroyed())
+                return;
+
             switch(msg) {
                 // additionally called upon MSG_GETSTARTSTATE
                 case MSG_STARTED:
-                    buttonStart.setText(stringStop);
-                    buttonStart.setEnabled(true);
+                    mainActivity.buttonStart.setText(mainActivity.stringStop);
+                    mainActivity.buttonStart.setEnabled(true);
 
-                    buttonDeleteAsset.setVisibility(View.GONE);
-                    disableDropdown();
+                    mainActivity.buttonDeleteAsset.setVisibility(View.GONE);
+                    mainActivity.disableDropdown();
                     break;
 
                 // triggered when it was started and then stopped
                 case MSG_FINISHED:
-                    Log.i("UHO_Captions", "MSG_FINISHED");
+                    Log.i(App.TAG, "MSG_FINISHED");
                     parseMessage(MSG_STOPPED);
-                    conditionallyShowAppReviewDialog();
+                    mainActivity.conditionallyShowAppReviewDialog();
                     break;
 
                 // triggered to signalize that it's not running
                 // additionally called upon MSG_GETSTARTSTATE
                 case MSG_STOPPED:
-                    Log.i("UHO_Captions", "MSG_STOPPED");
-                    buttonStart.setText(stringStart);
-                    buttonStart.setEnabled(true);
+                    Log.i(App.TAG, "MSG_STOPPED");
+                    mainActivity.buttonStart.setText(mainActivity.stringStart);
+                    mainActivity.buttonStart.setEnabled(true);
                     //downloadActiveShowWidgets(true);
 
                     // TODO: remove possible redundancy (download observer suffices?)
-                    isDownloadActive(new DownloadInfoHandler() {
+                    mainActivity.isDownloadActive(new DownloadInfoHandler() {
                         @Override
                         public void callback(DownloadInfoHandler.ActiveType active) {
                             if(active.equals(ActiveType.active) || active.equals(ActiveType.enqueued))
-                                downloadActiveShowWidgets(true);
+                                mainActivity.downloadActiveShowWidgets(true);
                             else
-                                downloadActiveShowWidgets(false);
+                                mainActivity.downloadActiveShowWidgets(false);
                         }
                     });
                     break;
 
                 case MSG_STARTERROR:
-                    Log.i("UHO_Captions", "Inside broadcast onReceive, got MSG_STARTERROR");
-                    Toast.makeText(getApplicationContext(), "Start error.", Toast.LENGTH_LONG).show();
-                    buttonStart.setText(stringStart);
-                    buttonStart.setEnabled(true);
+                    Log.i(App.TAG, "Inside broadcast onReceive, got MSG_STARTERROR");
+                    Toast.makeText(mainActivity.getApplicationContext(), "Start error.", Toast.LENGTH_LONG).show();
+                    mainActivity.buttonStart.setText(mainActivity.stringStart);
+                    mainActivity.buttonStart.setEnabled(true);
                     break;
 
                 // additionally called upon MSG_GETSTARTSTATE
                 case MSG_WAITSTART:
-                    Toast.makeText(getApplicationContext(), "Starting, please wait.", Toast.LENGTH_SHORT).show();
-                    buttonStart.setText(stringStart);
-                    buttonStart.setEnabled(false);
+                    Toast.makeText(mainActivity.getApplicationContext(), "Starting, please wait.", Toast.LENGTH_SHORT).show();
+                    mainActivity.buttonStart.setText(mainActivity.stringStart);
+                    mainActivity.buttonStart.setEnabled(false);
                     break;
 
                 case MSG_CAN_INITSTART:
-                    if(!requestingAllPermissions)
-                        runSpeechRecognitionCheckPermissions();
+                    if(!mainActivity.requestingAllPermissions)
+                        mainActivity.runSpeechRecognitionCheckPermissions();
                     break;
 
                 case MSG_CAN_INITSTOP:
                     //Intent serviceIntent = new Intent(getApplicationContext(), MainService.class);
                     //serviceIntent.putExtra("msg", MSG_STARTSTOP);
                     //startForegroundService(serviceIntent);
-                    sendBroadcastMessage(MSG_STARTSTOP);
+                    mainActivity.sendBroadcastMessage(MSG_STARTSTOP);
                     break;
 
                 /*case MSG_CAN_OPENSETTINGS:
@@ -1214,10 +1244,10 @@ public class MainActivity extends AppCompatActivity {
                  */
 
                 case MSG_CELLULAR_DIALOG:
-                    showCellularDialog();
+                    mainActivity.showCellularDialog();
                     break;
                 default:
-                    Log.i("UHO_Captions", "MyBroadcastReceiver got message value: " + msg);
+                    Log.i(App.TAG, "MyBroadcastReceiver got message value: " + msg);
             }
         }
     };
@@ -1267,7 +1297,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         if((runCount % showFrequency) == 0) {
-            Log.i("UHO_Captions", "Launching review dialog");
+            Log.i(App.TAG, "Launching review dialog");
             ReviewManager manager = ReviewManagerFactory.create(this);
 
             Task<ReviewInfo> request = manager.requestReviewFlow();
@@ -1293,10 +1323,10 @@ public class MainActivity extends AppCompatActivity {
     void helperOnRequestPermissionsResult(int requestCode) {
         switch (requestCode) { // this is the first we grant
             case REQUEST_PERMISSION_ACCESSIBILITY:
-                if(isAccessibilityServiceRunning(getApplicationContext(), MainService.class) && isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
+                if(isAccessibilityServiceRunning() && isAccessibilityServiceEnabled(getApplicationContext(), MainService.class))
                     showEnableMicrophone();
                 else {
-                    Log.i("UHO_Captions", "Got REQUEST_PERMISSION_ACCESSIBILITY, but not enabled");
+                    Log.i(App.TAG, "Got REQUEST_PERMISSION_ACCESSIBILITY, but not enabled");
                     onButtonStartEnable(true);
                 }
                 break;
@@ -1325,9 +1355,9 @@ public class MainActivity extends AppCompatActivity {
         // this gets called when returning from SettingsActivity (either by back button or "complete shutdown" button)
         // (note on order of execution: this gets called before onResume)
 
-        Log.i("UHO_Captions", "onActivityResult: requestCode = " + requestCode + "; resultCode = " + resultCode);
+        Log.i(App.TAG, "onActivityResult: requestCode = " + requestCode + "; resultCode = " + resultCode);
         if(requestCode == REQUEST_CODE_SETTINGS && resultCode == RESULT_EXIT) {
-            Log.i("UHO_Captions", "onActivityResult: finishing and removing task");
+            Log.i(App.TAG, "onActivityResult: finishing and removing task");
             shouldExitActivity = true;
             return;
         }
@@ -1341,12 +1371,12 @@ public class MainActivity extends AppCompatActivity {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         // this callback gets called after requesting microphone permission
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        Log.i("UHO_Captions", String.format("Inside onRequestPermissionsResult with code %d", requestCode));
+        Log.i(App.TAG, String.format("Inside onRequestPermissionsResult with code %d", requestCode));
 
         if(grantResults[0] == PackageManager.PERMISSION_GRANTED)
             helperOnRequestPermissionsResult(requestCode);
         else {
-            Log.i("UHO_Captions", "[onRequestPermissionsResult] mic permission not granted");
+            Log.i(App.TAG, "[onRequestPermissionsResult] mic permission not granted");
             onButtonStartEnable(true);
         }
     }
@@ -1358,7 +1388,7 @@ public class MainActivity extends AppCompatActivity {
 
     boolean hasMicrophonePermission() {
         if(ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            Log.i("UHO_Captions", "Microphone permission already granted");
+            Log.i(App.TAG, "Microphone permission already granted");
             return true;
         }
 
@@ -1367,7 +1397,7 @@ public class MainActivity extends AppCompatActivity {
 
     void showEnableMicrophone() {
         if(hasMicrophonePermission()) {
-            Log.i("UHO_Captions", "Already have microphone permission");
+            Log.i(App.TAG, "Already have microphone permission");
             helperOnRequestPermissionsResult(REQUEST_PERMISSION_MICROPHONE);
             return;
         }
@@ -1378,7 +1408,7 @@ public class MainActivity extends AppCompatActivity {
         dlgAlert.setPositiveButton("OK", new DialogInterface.OnClickListener() {
             @Override
             public void onClick(DialogInterface dialog, int which) {
-                Log.i("UHO_Captions", "Requesting record audio permission");
+                Log.i(App.TAG, "Requesting record audio permission");
                 String[] permissions = {
                         Manifest.permission.RECORD_AUDIO
                 };
@@ -1394,7 +1424,7 @@ public class MainActivity extends AppCompatActivity {
         dlgAlert.setOnCancelListener(new DialogInterface.OnCancelListener() {
             @Override
             public void onCancel(DialogInterface dialog) {
-                Log.i("UHO_Captions", "[showEnableMicrophone] dlgAlert onCancel");
+                Log.i(App.TAG, "[showEnableMicrophone] dlgAlert onCancel");
                 onButtonStartEnable(true);
             }
         });
@@ -1415,12 +1445,12 @@ public class MainActivity extends AppCompatActivity {
 
                             //boolean appInForeground = App.isAppInForeground(); //getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED);
                             //if(!appInForeground) {
-                            //    Log.i("UHO_Captions", "[mediaProjectionLauncher] Activity not in foreground");
+                            //    Log.i(App.TAG, "[mediaProjectionLauncher] Activity not in foreground");
                             //}
 
                             int resultCode = result.getResultCode();
                             if(resultCode != RESULT_OK) {
-                                Log.i("UHO_Captions", "mediaProjectionLauncher: resultCode != RESULT_OK");
+                                Log.i(App.TAG, "mediaProjectionLauncher: resultCode != RESULT_OK");
                                 if(App.isAppInForeground())
                                     onButtonStartEnable(true);
                                 return;
@@ -1431,7 +1461,7 @@ public class MainActivity extends AppCompatActivity {
                             //Intent resultIntent = result.getData();
                             //int resultCode = result.getResultCode();
                             //mediaProjection = mediaProjectionManager.getMediaProjection(resultCode, resultIntent);
-                            //Log.i("UHO_Captions", "Got MediaProjection token. Running speech recognition.");
+                            //Log.i(App.TAG, "Got MediaProjection token. Running speech recognition.");
                         }
                     }, 500);
                 }
@@ -1470,19 +1500,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     /*void setMediaProjectionAndRunService() {
-        Log.i("UHO_Captions", "Pridobivam mediaProjection");
+        Log.i(App.TAG, "Pridobivam mediaProjection");
         Intent resultIntent = mediaProjectionResult.getData();
         int resultCode = mediaProjectionResult.getResultCode();
         mediaProjection = mediaProjectionManager.getMediaProjection(resultCode, resultIntent);
 
-        //Log.i("UHO_Captions", "Pridobil MediaProjection token. Nastavljam.");
+        //Log.i(App.TAG, "Pridobil MediaProjection token. Nastavljam.");
         //MainService.serviceInstance.mediaProjection = mediaProjection;
         //MainService.serviceInstance.soundSource = SoundSource.startstream;
 
         Intent serviceIntent = new Intent(getApplicationContext(), MainService.class);
         serviceIntent.putExtra("code", resultCode);
         startForegroundService(serviceIntent);
-        Log.i("UHO_Captions", "(Znova?) zagnal foreground service");
+        Log.i(App.TAG, "(Znova?) zagnal foreground service");
         buttonStart.setText("Ustavi");
     }*/
 
@@ -1505,7 +1535,7 @@ public class MainActivity extends AppCompatActivity {
         serviceIntent.setPackage(getPackageName());
         LocalBroadcastManager.getInstance(getApplicationContext()).sendBroadcast(serviceIntent);
         //startForegroundService(serviceIntent);
-        Log.i("UHO_Captions", "Started foreground service");
+        Log.i(App.TAG, "Started foreground service");
     }
 
     void onButtonStartEnable(boolean enable) {
