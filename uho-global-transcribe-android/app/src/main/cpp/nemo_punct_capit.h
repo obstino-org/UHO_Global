@@ -73,12 +73,12 @@ public:
 
         // open vocabulary (path)
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC_Tokenizer reading vocab vect");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC_Tokenizer reading vocab vect");
         if (installTime)
             vocabVect = readAsset(manager, (char*)path.c_str());
         else
             vocabVect = readFile(path);
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC_Tokenizer read vocab vect");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC_Tokenizer read vocab vect");
 #elif defined(_WIN32)
         vocabVect = readFile(string(path.begin(), path.end()));
 #endif
@@ -115,7 +115,7 @@ public:
         }
 
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC_Tokenizer finished");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC_Tokenizer finished");
 #endif
     }
 
@@ -197,7 +197,7 @@ public:
 
         vector<uint8_t> modelData;
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC: reading model");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC: reading model");
 
         if (installTime)
             modelData = readAsset(manager, (char*)modelPath.c_str());
@@ -208,19 +208,19 @@ public:
 #endif
 
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC: instantiating model (modelData.size = %i)", (int)modelData.size());
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC: instantiating model (modelData.size = %i)", (int)modelData.size());
 #endif
         try {
             model = make_unique<Ort::Session>(Ort::Session(env, modelData.data(), modelData.size(), options));
         }
         catch (const Ort::Exception& e) {
 #if defined(__ANDROID__)
-            __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "ORT Exception: %s", e.what());
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "ORT Exception: %s", e.what());
 #endif
         }
 
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC: model ok");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC: model ok");
 #endif
     }
 
@@ -233,7 +233,7 @@ public:
 
     wstring forward(wstring s) {
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "inside p&c forward for string %S\n", s.c_str());
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "inside p&c forward for string %S\n", s.c_str());
 #endif
 
         Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);

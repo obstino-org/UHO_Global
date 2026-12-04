@@ -48,7 +48,7 @@ public:
 #if defined(__ANDROID__)
     NeMoPC_Tokenizer(AAssetManager* manager, string path, TokenizerType type = TokenizerType::BERT, bool installTime = true) {
 #elif defined(_WIN32)
-    NeMoPC_Tokenizer(wstring path, TokenizerType type) {
+        NeMoPC_Tokenizer(wstring path, TokenizerType type) {
 #endif
         wstring startToken;
         wstring stopToken;
@@ -73,19 +73,18 @@ public:
 
         // open vocabulary (path)
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC_Tokenizer reading vocab vect");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC_Tokenizer reading vocab vect");
         if (installTime)
             vocabVect = readAsset(manager, (char*)path.c_str());
         else
             vocabVect = readFile(path);
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC_Tokenizer read vocab vect");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC_Tokenizer read vocab vect");
 #elif defined(_WIN32)
         vocabVect = readFile(string(path.begin(), path.end()));
 #endif
         string strVocab;
-        for (uint8_t c : vocabVect) {
+        for (uint8_t c : vocabVect)
             strVocab += (char)c;
-        }
 
         stringstream f;
         //if (!f.is_open())
@@ -116,7 +115,7 @@ public:
         }
 
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC_Tokenizer finished");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC_Tokenizer finished");
 #endif
     }
 
@@ -160,7 +159,7 @@ public:
 
         return make_pair(outTokens, outStrings);
     }
-    };
+};
 
 class NeMoPC {
 public:
@@ -183,7 +182,7 @@ public:
 #if defined(__ANDROID__)
     NeMoPC(AAssetManager* manager, string modelPath, string tokPath, TokenizerType type, vector<wstring> punctSymbols, bool useCapitalLetters, bool installTime) : tok(manager, tokPath, type, installTime), punctSymbols(punctSymbols), useCapitalLetters(useCapitalLetters) {
 #elif defined(_WIN32)
-    NeMoPC(wstring modelPath, wstring tokPath, TokenizerType type, vector<wstring> punctSymbols, bool useCapitalLetters) : tok(tokPath, type), punctSymbols(punctSymbols), useCapitalLetters(useCapitalLetters) {
+        NeMoPC(wstring modelPath, wstring tokPath, TokenizerType type, vector<wstring> punctSymbols, bool useCapitalLetters) : tok(tokPath, type), punctSymbols(punctSymbols), useCapitalLetters(useCapitalLetters) {
 #endif
         if (type == TokenizerType::RoBERTa)	// TODO: verify if this is so for all RoBERTa models (for slovene it was)
             useTypeIds = false;
@@ -191,14 +190,14 @@ public:
             useTypeIds = true;
 
         env = Ort::Env(
-            OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,//OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
-            "nemo_pc_inference");
+                OrtLoggingLevel::ORT_LOGGING_LEVEL_VERBOSE,//OrtLoggingLevel::ORT_LOGGING_LEVEL_WARNING,
+                "nemo_pc_inference");
         options.SetGraphOptimizationLevel(ORT_DISABLE_ALL);
         options.DisableCpuMemArena();
 
         vector<uint8_t> modelData;
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC: reading model");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC: reading model");
 
         if (installTime)
             modelData = readAsset(manager, (char*)modelPath.c_str());
@@ -209,19 +208,19 @@ public:
 #endif
 
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC: instantiating model (modelData.size = %i)", (int)modelData.size());
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC: instantiating model (modelData.size = %i)", (int)modelData.size());
 #endif
         try {
             model = make_unique<Ort::Session>(Ort::Session(env, modelData.data(), modelData.size(), options));
         }
         catch (const Ort::Exception& e) {
 #if defined(__ANDROID__)
-            __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "ORT Exception: %s", e.what());
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "ORT Exception: %s", e.what());
 #endif
         }
 
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NeMoPC: model ok");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NeMoPC: model ok");
 #endif
     }
 
@@ -234,7 +233,7 @@ public:
 
     wstring forward(wstring s) {
 #if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "inside p&c forward for string %S\n", s.c_str());
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "inside p&c forward for string %S\n", s.c_str());
 #endif
 
         Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);
@@ -251,6 +250,9 @@ public:
         vector<int64_t> attnMaskShape = tokensShape;
         vector<int64_t> typeIds = vector<int64_t>(tokens.size(), 0);
         vector<int64_t> typeIdsShape = tokensShape;
+        //for (int64_t t : tokens)
+        //    wcout << t << " ";
+        //wcout << endl;
 
         vector<const char*> inputNames;
         if (useTypeIds)
@@ -283,7 +285,7 @@ public:
             model->Run(Ort::RunOptions{ nullptr }, inputNames.data(), inputTensors.data(), inputTensors.size(), outputNames.data(), outputTensors.data(), outputTensors.size());
         }
         catch (Ort::Exception e) {
-            wprintf(L"%S\n", e.what());
+            // wprintf(L"%S\n", e.what());
             return L"";
         }
 

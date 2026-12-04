@@ -52,6 +52,7 @@ import com.google.android.play.core.assetpacks.AssetPackManager;
 import com.google.android.play.core.assetpacks.AssetPackManagerFactory;
 import com.google.common.util.concurrent.ListenableFuture;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -78,7 +79,7 @@ public class MainActivity extends AppCompatActivity {
     static final int MSG_CELLULAR_DIALOG = 100;
     static final String BROADCAST_EVENT_NAME = "MainActivityBroadcast";
 
-    MyBroadcastReceiver myBroadcastReceiver = new MyBroadcastReceiver();
+    MyBroadcastReceiver myBroadcastReceiver;
 
     static enum TokenizerType {
         none,
@@ -185,6 +186,8 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
+        myBroadcastReceiver = new MyBroadcastReceiver(this);
+
         Toolbar toolbar = findViewById(R.id.main_toolbar);
         setSupportActionBar(toolbar);
 
@@ -247,7 +250,7 @@ public class MainActivity extends AppCompatActivity {
                 WorkInfo workInfo = workInfos.get(0);
                 switch (workInfo.getState()) {
                     case ENQUEUED:
-                        Log.i("UHO_Transcribe", "[listLiveData:onChanged] ENQUEUED");
+                        Log.i(App.TAG, "[listLiveData:onChanged] ENQUEUED");
                         showDownloading(true);
                         updateProgressBar(0);
                         textViewDownloading.setText("Downloading language (" + 0 + "%)");
@@ -256,7 +259,7 @@ public class MainActivity extends AppCompatActivity {
                         showDownloading(true);
                         Data progress = workInfo.getProgress();
                         int value = progress.getInt(Downloader.PROGRESS, 0);
-                        Log.i("UHO_Transcribe", "download percentage = " + value);
+                        Log.i(App.TAG, "download percentage = " + value);
                         updateProgressBar(value);
                         textViewDownloading.setText("Downloading language (" + value + "%)");
                         break;
@@ -265,7 +268,7 @@ public class MainActivity extends AppCompatActivity {
                     case CANCELLED:
                         if(App.downloaderJustFinished) {
                             App.downloaderJustFinished = false;
-                            Log.i("UHO_Transcribe", "download error");
+                            Log.i(App.TAG, "download error");
                             Toast.makeText(getApplicationContext(), "Error downloading: " + workInfo.getState().toString(), Toast.LENGTH_SHORT).show();
                             showDownloading(false);
                         }
@@ -278,7 +281,7 @@ public class MainActivity extends AppCompatActivity {
                             //SharedPreferences.Editor ed = prefs.edit();
                             //ed.putBoolean("DownloadJustFinished", false);
                             //ed.apply();
-                            Log.i("UHO_Transcribe", "download just finished and successful");
+                            Log.i(App.TAG, "download just finished and successful");
                             Toast.makeText(getApplicationContext(), "Download finished. Starting...", Toast.LENGTH_SHORT).show();
                             showDownloading(false);
                             startTranscribeActivity();
@@ -297,7 +300,7 @@ public class MainActivity extends AppCompatActivity {
                 LanguageInfo li = langInfo.get(position);
                 SharedPreferences.Editor ed = prefs.edit();
                 ed.putString("assetName", li.assetName);
-                Log.i("UHO_Transcribe", "inside onItemClick. Putting " + li.assetName + " into shared prefs");
+                Log.i(App.TAG, "inside onItemClick. Putting " + li.assetName + " into shared prefs");
                 ed.apply();
 
                 if(isAssetPackInstalled(li.assetName)) {
@@ -316,10 +319,10 @@ public class MainActivity extends AppCompatActivity {
             public void onClick(View v) {
                 LanguageInfo li = langInfo.get(getSelectedPosition());
                 if(isAssetPackInstalled(li.assetName)) {
-                    Log.i("UHO_Transcribe", "Asset pack installed, starting!");
+                    Log.i(App.TAG, "Asset pack installed, starting!");
                     startTranscribeActivity();
                 } else {
-                    Log.i("UHO_Transcribe", "Creating download Worker");
+                    Log.i(App.TAG, "Creating download Worker");
 
                     //SharedPreferences.Editor ed = prefs.edit();
                     //ed.putBoolean("DownloadJustFinished", false);
@@ -421,7 +424,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
 
-        Log.i("UHO_Transcribe", "[onStart]");
+        Log.i(App.TAG, "[onStart]");
 
         LocalBroadcastManager.getInstance(getApplicationContext()).registerReceiver(myBroadcastReceiver,
                 new IntentFilter(MainActivity.BROADCAST_EVENT_NAME));
@@ -434,7 +437,7 @@ public class MainActivity extends AppCompatActivity {
         try {
             LocalBroadcastManager.getInstance(getApplicationContext()).unregisterReceiver(myBroadcastReceiver);
         } catch (IllegalArgumentException e) {
-            Log.i("UHO_Transcribe", "[MainActivity] unregisterReceiver exception");
+            Log.i(App.TAG, "[MainActivity] unregisterReceiver exception");
         }
     }
 
@@ -452,12 +455,22 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    public class MyBroadcastReceiver extends BroadcastReceiver {
+    public static class MyBroadcastReceiver extends BroadcastReceiver {
+        private final WeakReference<MainActivity> activityRef;
+
+        MyBroadcastReceiver(MainActivity mainActivity) {
+            activityRef = new WeakReference<>(mainActivity);
+        }
+
         @Override
         public void onReceive(Context context, Intent intent) {
+            MainActivity mainActivity = activityRef.get();
+            if(mainActivity == null)
+                return;
+
             int msg = intent.getIntExtra("msg", -1);
             if(msg == MSG_CELLULAR_DIALOG)
-                showCellularDialog();
+                mainActivity.showCellularDialog();
         }
     };
 
@@ -466,7 +479,7 @@ public class MainActivity extends AppCompatActivity {
         ed.putBoolean("assetConfirmationRequired", false);
         ed.apply();
 
-        Log.i("UHO_Transcribe", "[showCellularDialog] calling showConfirmationDialog");
+        Log.i(App.TAG, "[showCellularDialog] calling showConfirmationDialog");
 
         AssetPackManager assetPackManager = AssetPackManagerFactory.getInstance(getApplicationContext());
         assetPackManager.showConfirmationDialog(MainActivity.this);
@@ -523,7 +536,7 @@ public class MainActivity extends AppCompatActivity {
             enableListView();
             buttonStart.setEnabled(true);
         } else {
-            Log.i("UHO_Transcribe", "deleting, setting disabled");
+            Log.i(App.TAG, "deleting, setting disabled");
             disableListView();
             buttonStart.setEnabled(false);
         }
@@ -575,14 +588,14 @@ public class MainActivity extends AppCompatActivity {
         setSelected();
 
         if(downloading) {
-            Log.i("UHO_Transcribe", "downloading, setting disabled");
+            Log.i(App.TAG, "downloading, setting disabled");
             disableListView();
             buttonStart.setVisibility(View.INVISIBLE);
             buttonCancelDownload.setVisibility(View.VISIBLE);
             textViewDownloading.setVisibility(View.VISIBLE);
             progressBarDownload.setVisibility(View.VISIBLE);
         } else {
-            Log.i("UHO_Transcribe", "setting enabled");
+            Log.i(App.TAG, "setting enabled");
             enableListView();
             buttonStart.setVisibility(View.VISIBLE);
             buttonCancelDownload.setVisibility(View.INVISIBLE);
@@ -658,16 +671,16 @@ public class MainActivity extends AppCompatActivity {
                         downloadInfoHandler.callback(DownloadInfoHandler.ActiveType.active);
                         //Data progress = workInfo.getProgress();
                         //int value = progress.getInt(Downloader.PROGRESS, 0);
-                        //Log.i("UHO_Transcribe", "download percentage = " + value);
+                        //Log.i(App.TAG, "download percentage = " + value);
                         break;
                     case FAILED:
                     case BLOCKED:
                     case CANCELLED:
-                        //Log.i("UHO_Transcribe", "download error");
+                        //Log.i(App.TAG, "download error");
                         downloadInfoHandler.callback(DownloadInfoHandler.ActiveType.inactive);
                         break;
                     case SUCCEEDED:
-                        //Log.i("UHO_Transcribe", "download successful");
+                        //Log.i(App.TAG, "download successful");
                         downloadInfoHandler.callback(DownloadInfoHandler.ActiveType.inactive);
                         break;
                 }

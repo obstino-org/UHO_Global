@@ -27,7 +27,7 @@ using namespace std;
 class NeMoInference {
 public:
 #if defined(__ANDROID__)
-    std::locale myLocale = std::locale("C.UTF-8");
+	std::locale myLocale = std::locale("C.UTF-8");
 #elif defined(_WIN32)
     std::locale myLocale = std::locale("en_US.UTF-8");
 #endif
@@ -36,8 +36,8 @@ public:
     Ort::Env env;
     unique_ptr<Ort::Session> model;
     Ort::SessionOptions options;
-    Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);
-
+	Ort::MemoryInfo memoryInfo = Ort::MemoryInfo::CreateCpu(OrtAllocatorType::OrtArenaAllocator, OrtMemType::OrtMemTypeDefault);
+	
     wstring modelPath;
     wstring vocabPath;
 
@@ -70,10 +70,9 @@ public:
             uniqueTokIndexes(uniqueTokIndexes),
             firstSilenceTime(firstSilenceTime),
             lastSilenceTime(lastSilenceTime)
-        {
-        }
+        {}
 
-        NeMoOut() {}
+        NeMoOut() { }
 
     };
 
@@ -111,8 +110,7 @@ public:
             std::u32string out;
             try {
                 out = converter.from_bytes(wstring_to_utf8(str));
-            }
-            catch (exception& e) {}
+            } catch(exception& e) { }
             return out;
         }
 
@@ -175,7 +173,7 @@ public:
                 if ((i + 1) < num && !words[i + 1].empty() && ispunct(words[i + 1][0]))
                     continue;
 
-                if (i != (num - 1))
+                if(i != (num-1))
                     res += L" ";
             }
             return res;
@@ -201,7 +199,7 @@ public:
                     containsChineseCharacter(words[i]) &&
                     containsChineseCharacter(words[i + 1]))
                     skipCondition = true;
-
+                
                 if (unspacedText || skipCondition)
                     continue;
 
@@ -233,13 +231,13 @@ public:
     }
 
 #if defined(__ANDROID__)
-    void prepareTokenData(AAssetManager* manager, string tokensPath, bool suppressTokens, bool installTime) {
+    void prepareTokenData(AAssetManager *manager, string tokensPath, bool suppressTokens, bool installTime) {
 #elif defined(_WIN32)
     void prepareTokenData(bool suppressTokens = false) {
 #endif
 
 #if defined(__ANDROID__)
-        readTokens(manager, tokensPath, installTime);
+		readTokens(manager, tokensPath, installTime);
 #elif defined(_WIN32)
         readTokens();
 #endif
@@ -271,10 +269,10 @@ public:
     }
 
 #if defined(__ANDROID__)
-    NeMoInference(AAssetManager * manager, string modelPath = "model.onnx", string vocabPath = "tokens.txt", bool unspacedText = false, bool suppressTokens = false, bool installTime = false) : logMelInst(manager) {
+    NeMoInference(AAssetManager *manager, string modelPath="model.onnx", string vocabPath="tokens.txt", bool unspacedText = false, bool suppressTokens = false, bool installTime = false): logMelInst(manager) {
 #elif defined(_WIN32)
     NeMoInference(wstring modelPath, wstring vocabPath, bool useCUDA = false, bool unspacedText = false, bool suppressTokens = false) : modelPath(modelPath), vocabPath(vocabPath) {
-#endif
+	#endif
         this->unspacedText = unspacedText;
 
 #if defined(__ANDROID__)
@@ -298,12 +296,12 @@ public:
 
         vector<uint8_t> modelData;
 #if defined(__ANDROID__)
-        if (installTime)
+        if(installTime)
             modelData = readAsset(manager, (char*)modelPath.c_str());
         else
             modelData = readFile(modelPath);
 #elif defined(_WIN32)
-        modelData = readFile(string(modelPath.begin(), modelPath.end()));
+		modelData = readFile(string(modelPath.begin(), modelPath.end()));
 #endif
 
         try {
@@ -311,13 +309,13 @@ public:
         }
         catch (Ort::Exception& e) {
 #if defined(__ANDROID__)
-            __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "%s", e.what());
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "%s", e.what());
 #endif
         }
     }
 
 #if defined(__ANDROID__)
-    vector<wstring> readTokens(AAssetManager * manager, string tokensFile = "tokens.txt", bool installTime = true) {
+	vector<wstring> readTokens(AAssetManager *manager, string tokensFile="tokens.txt", bool installTime=true) {
 #elif defined(_WIN32)
     vector<wstring> readTokens() {
 #endif
@@ -325,7 +323,7 @@ public:
 
         vector<uint8_t> vocabVect;
 #if defined(__ANDROID__)
-        if (installTime)
+        if(installTime)
             vocabVect = readAsset(manager, (char*)tokensFile.c_str());
         else
             vocabVect = readFile(tokensFile);
@@ -357,10 +355,10 @@ public:
         return toks;
     }
 
-    NeMoOut forward(vector<float>&x) {
+    NeMoOut forward(vector<float>& x) {
         if (!x.size())
             return NeMoOut();
-
+		
         vector<float> mel = logMelInst.computeLogMel(x);
         int n_mel = mel.size() / 80;
 
@@ -486,12 +484,12 @@ public:
         return output;
     }
 
-    WordLevelOutput convertTokensUnspaced(NeMoInference::NeMoOut & tokenInfo)
+    WordLevelOutput convertTokensUnspaced(NeMoInference::NeMoOut& tokenInfo)
     {
         WordLevelOutput out = WordLevelOutput(unspacedText);
 
         for (int i = 0; i < tokenInfo.uniqueOutTokens.size(); i++) {
-            if (tokenInfo.uniqueOutTokens[i] == spaceTokenId)
+            if(tokenInfo.uniqueOutTokens[i] == spaceTokenId)
                 out.words.push_back(L" ");
             else
                 out.words.push_back(toks[tokenInfo.uniqueOutTokens[i]]);
@@ -503,7 +501,7 @@ public:
         return out;
     }
 
-    WordLevelOutput convertTokensToWords(NeMoInference::NeMoOut & tokenInfo, int minimumIndex = 5)
+    WordLevelOutput convertTokensToWords(NeMoInference::NeMoOut& tokenInfo, int minimumIndex = 5)
     {
         if (!tokenInfo.uniqueOutTokens.size())
             return WordLevelOutput(unspacedText);

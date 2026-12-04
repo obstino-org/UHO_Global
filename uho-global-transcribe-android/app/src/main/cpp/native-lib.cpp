@@ -25,7 +25,6 @@
 //#include <corecrt_math_defines.h>
 #include "onnxruntime/onnxruntime_cxx_api.h"
 #include "onnxruntime/nnapi_provider_factory.h"
-//#include "onnxruntime/core/providers/nnapi/nnapi_provider_factory.h"
 #include "gzip/compress.hpp"
 #include "nemo_inference.h"
 #include "nemo_realfeed.h"
@@ -92,12 +91,12 @@ void newTextCallback(wstring textUTF8) {
     auto t0 = chrono::high_resolution_clock::now();
 
     if (npc != nullptr) {
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "prevFullText = \"%S\", newFullText = \"%S\"\n", prevFullText.c_str(), newFullText.c_str());
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "prevFullText = \"%S\", newFullText = \"%S\"\n", prevFullText.c_str(), newFullText.c_str());
         newFullText = npc->punctuateAndCapitalize(prevFullText, newFullText);
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "now newFullText = %S\n", newFullText.c_str());
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "now newFullText = %S\n", newFullText.c_str());
     }
     auto t1 = chrono::high_resolution_clock::now();
-    __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "P&C inference time = %lli ms", chrono::duration_cast<chrono::milliseconds>(t1-t0).count());
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "P&C inference time = %lli ms", chrono::duration_cast<chrono::milliseconds>(t1-t0).count());
 
     stream->setText(newFullText);
 }
@@ -155,31 +154,31 @@ void thrStateLooperASR() {
 
         switch(asrState.state) {
             case native_start_asr: {
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[native_start_asr]");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[native_start_asr]");
 
                 std::lock_guard<std::mutex> lock(pointerMutex);
                 LangInfo *info = (LangInfo*)asrState.data;
 
                 if(nrf != nullptr) {
-                    __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "nrf != nullptr, skipping message");
+                    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "nrf != nullptr, skipping message");
                     delete info;
                     break;
                 }
 
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "Creating new MainStream object");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Creating new MainStream object");
                 stream = make_shared<MainStream>();
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "Creating new NeMoRealFeed object");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Creating new NeMoRealFeed object");
                 nrf = make_shared<NeMoRealFeed>(info->manager);
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "Creating new NeMoPC object");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Creating new NeMoPC object");
 
                 if(info->experimental && info->punctuate && !info->pncModelPath.empty() && !info->pncVocabPath.empty())
                 {
                     npc = make_shared<NeMoPC>(info->manager, info->pncModelPath, info->pncVocabPath, (TokenizerType)info->tokType, info->pncSymbols, info->pncUseCapitalLetters, info->installTime);
                     if(npc == nullptr)
-                        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "NPC = NULLPTR !");
+                        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "NPC = NULLPTR !");
                 }
 
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "Calling NeMoBeginFeed");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Calling NeMoBeginFeed");
                 nrf->NeMoBeginFeed(
                         info->asrModelPath,
                         info->asrVocabPath,
@@ -195,27 +194,27 @@ void thrStateLooperASR() {
                         );
                 delete info;
 
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[native_start_asr] Called OK.");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[native_start_asr] Called OK.");
                 break;
             }
             case native_stop_asr: {
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[native_stop_asr]");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[native_stop_asr]");
                 shared_ptr<NeMoRealFeed> nrfLocal;
                 {
                     std::lock_guard<std::mutex> lock(pointerMutex);
                     nrfLocal = nrf;
                 }
                 if (nrfLocal == nullptr) {
-                    __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[native_stop_asr] nrf=nullptr, breaking");
+                    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[native_stop_asr] nrf=nullptr, breaking");
                     break;  // corrected this on 2.11.2026
                 }
 
-                nrfLocal->NeMoStopFeed();
+                nrfLocal->NeMoStopFeed();   // now a blocking call
 
-                while (nrfLocal->looperThread.joinable()) {
-                    __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[native_stop_asr] waiting looperThread.joinable()");
-                    this_thread::sleep_for(chrono::milliseconds(100));
-                }
+                //while (nrfLocal->looperThread.joinable()) {
+                //    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[native_stop_asr] waiting looperThread.joinable()");
+                //    this_thread::sleep_for(chrono::milliseconds(100));
+                //}
 
                 {
                     std::lock_guard<std::mutex> lock(pointerMutex);
@@ -223,24 +222,24 @@ void thrStateLooperASR() {
                     npc = nullptr;
                 }
 
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[native_stop_asr] Stopped ok");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[native_stop_asr] Stopped ok");
                 break;
             } case native_pause_asr: {
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[native_pause_asr]");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[native_pause_asr]");
                 std::lock_guard<std::mutex> lock(pointerMutex);
                 if (nrf == nullptr)
                     break;
                 nrf->NeMoPauseResume(true);
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe",
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
                                     "[native_pause_asr] Calling NeMoPauseResume");
                 break;
             } case native_resume_asr: {
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[native_resume_asr]");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[native_resume_asr]");
                 std::lock_guard<std::mutex> lock(pointerMutex);
                 if (nrf == nullptr)
                     break;
                 nrf->NeMoPauseResume(false);
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe",
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
                                     "[native_resume_asr] Calling NeMoPauseResume");
                 break;
             }
@@ -250,7 +249,7 @@ void thrStateLooperASR() {
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved)
 {
-    __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[JNI_OnLoad]");
+    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[JNI_OnLoad]");
     thread t(thrStateLooperASR);
     t.detach();
     return JNI_VERSION_1_6;
@@ -265,7 +264,7 @@ Java_com_obstino_uho_1transcribe_MainViewModel_nativeIsReadyASR(
     asrStateLock.lock();
     std::lock_guard<std::mutex> lock(pointerMutex);
     if(nrf == nullptr) {
-        __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "nrf = nullptr");
+        __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "nrf = nullptr");
         ready = false;
     } else {
         ready = nrf->isInferenceReady();

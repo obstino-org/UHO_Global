@@ -55,7 +55,7 @@ public class Downloader extends Worker {
             @NonNull WorkerParameters workerParams) {
         super(appContext, workerParams);
         this.assetPackName = getInputData().getString("packname");
-        Log.i("UHO_Transcribe", "this.assetPackName = " + this.assetPackName);
+        Log.i(App.TAG, "this.assetPackName = " + this.assetPackName);
     }
 
     void sendMainActivityBroadcastMessage(int m) {
@@ -76,7 +76,7 @@ public class Downloader extends Worker {
             switch(status) {
                 case AssetPackStatus.REQUIRES_USER_CONFIRMATION:
                 case AssetPackStatus.WAITING_FOR_WIFI:
-                    Log.i("UHO_Transcribe", "[onStateUpdate] status = " + ((status == AssetPackStatus.WAITING_FOR_WIFI)?"waiting for wifi":"requires user confirmation"));
+                    Log.i(App.TAG, "[onStateUpdate] status = " + ((status == AssetPackStatus.WAITING_FOR_WIFI)?"waiting for wifi":"requires user confirmation"));
                     if(!lastWaitingForWifi) {
                         SharedPreferences prefs = getApplicationContext().getSharedPreferences(MainActivity.PREFS_NAME, MODE_PRIVATE);
                         // (both set shared pref flag AND send broadcast, as the latter may not be received
@@ -109,7 +109,7 @@ public class Downloader extends Worker {
                     latch.countDown();
                     break;
                 default:
-                    Log.i("UHO_Transcribe", "[onStateUpdate] status = " + status);
+                    Log.i(App.TAG, "[onStateUpdate] status = " + status);
             }
 
             lastWaitingForWifi = (status == AssetPackStatus.REQUIRES_USER_CONFIRMATION ||

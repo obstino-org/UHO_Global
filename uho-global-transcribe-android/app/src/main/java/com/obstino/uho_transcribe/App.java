@@ -20,6 +20,7 @@ public class App extends Application {
     //public static final String CHANNEL_ID = "uhoServiceChannel";
     //static Handler handler = new Handler();
 
+    public static final String TAG = "UHO_Transcribe";
     volatile private AssetManager globalAssetManager;
     volatile static public boolean downloaderJustFinished = false;
     volatile static public boolean viewModelFinished = true;

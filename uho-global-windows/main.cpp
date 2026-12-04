@@ -351,11 +351,6 @@ queue<MainWndMsgs> mainQueue;
 
 void stopNeMo(HWND hWnd) {
 	g_NeMoRealFeed->NeMoStopFeed();
-	
-	// wait for it to stop (TODO do some kindof timeout)
-	while (g_NeMoRealFeed->NeMoIsRunning())
-		Sleep(100);
-
 	g_NeMoPunctCapit = nullptr;
 
 	SetWindowText(GetDlgItem(hWnd, IDC_BUTTON_STARTSTOP), L"START");
@@ -970,11 +965,11 @@ LRESULT CALLBACK mainWndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 		case IDC_CHECKBOX_SHOWCAPTIONS:
 			g_showCaptions = (IsDlgButtonChecked(hWnd, IDC_CHECKBOX_SHOWCAPTIONS) == BST_CHECKED);
 			break;
-		}
 
 		case IDC_CHECKBOX_SPEAKERCHANGE:
-		g_speakerChange = (IsDlgButtonChecked(hWnd, IDC_CHECKBOX_SPEAKERCHANGE) == BST_CHECKED);
-		break;
+			g_speakerChange = (IsDlgButtonChecked(hWnd, IDC_CHECKBOX_SPEAKERCHANGE) == BST_CHECKED);
+			break;
+		}
 
 		break;
 

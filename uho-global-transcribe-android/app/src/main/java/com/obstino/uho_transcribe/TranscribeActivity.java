@@ -125,7 +125,7 @@ public class TranscribeActivity extends AppCompatActivity {
         if (getTheme().resolveAttribute(android.R.attr.actionBarSize, tv, true))
         {
             int actionBarHeight = TypedValue.complexToDimensionPixelSize(tv.data,getResources().getDisplayMetrics());
-            //Log.i("UHO_Transcribe", String.format("actionBarHeight = %d", actionBarHeight));
+            //Log.i(App.TAG, String.format("actionBarHeight = %d", actionBarHeight));
             findViewById(R.id.textview_tmp).setPadding(0, actionBarHeight, 0, 0);
         }*/
 
@@ -204,7 +204,7 @@ public class TranscribeActivity extends AppCompatActivity {
         viewModel.setMainCallback(new MainViewModel.MainCallback() {
             @Override
             public void onReceiveMessage(int msg) {
-                Log.i("UHO_Transcribe", "Message: " + msg);
+                Log.i(App.TAG, "Message: " + msg);
                 switch (msg) {
                     case MSG_LOADING:
                         parseNewText("Loading, please wait...", getInitColor(), true);
@@ -230,7 +230,7 @@ public class TranscribeActivity extends AppCompatActivity {
                 //incFullText = text;
                 parseNewText(incFullText, getSpeechColor(), changedFontUpdate);
                 changedFontUpdate = false;
-                //Log.i("UHO_Transcribe", "parseNewText");
+                //Log.i(App.TAG, "parseNewText");
             }
         });
 
@@ -251,8 +251,8 @@ public class TranscribeActivity extends AppCompatActivity {
         float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
         float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
 
-        //Log.i("UHO_Transcribe", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
-        //Log.i("UHO_Transcribe", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
+        //Log.i(App.TAG, String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
+        //Log.i(App.TAG, String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
         newLen = fullText.length();
         if (newLen < prevLen) {
             prevLen = newLen;
@@ -268,13 +268,13 @@ public class TranscribeActivity extends AppCompatActivity {
             //secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
             secondsPerLetter = Math.clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);	// in [sec]
             lettersPerSec = 1.0f / secondsPerLetter;
-            Log.i("UHO_Transcribe", String.format("lettersPerSec = %.3f\n", lettersPerSec));
+            Log.i(App.TAG, String.format("lettersPerSec = %.3f\n", lettersPerSec));
             prevLettersPerSec = lettersPerSec;
         }
 
         //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
         float letterIncrement = timeElapsedSeconds * lettersPerSec;
-        //Log.i("UHO_Transcribe", "letterIncrement = " + letterIncrement);
+        //Log.i(App.TAG, "letterIncrement = " + letterIncrement);
 
         endIndex += letterIncrement;
 
@@ -288,8 +288,8 @@ public class TranscribeActivity extends AppCompatActivity {
         if (endIndex >= (float)prevLen) {
             prevLen = newLen;
         }
-        //Log.i("UHO_Transcribe", "endIndex = " + endIndex);
-        //Log.i("UHO_Transcribe", "prevLen=" + prevLen + "  newLen=" + newLen);
+        //Log.i(App.TAG, "endIndex = " + endIndex);
+        //Log.i(App.TAG, "prevLen=" + prevLen + "  newLen=" + newLen);
         
         endIndex = Math.clamp(endIndex, 0.0f, (float)newLen);
 
@@ -304,8 +304,8 @@ public class TranscribeActivity extends AppCompatActivity {
         float minSecondsPerLetter = 1.0f / (float)maxLettersPerSecond;
         float maxSecondsPerLetter = 1.0f / (float)minLettersPerSecond;
 
-        Log.i("UHO_Transcribe", String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
-        Log.i("UHO_Transcribe", String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
+        Log.i(App.TAG, String.format("normalSecondsPerUpdate = %.3f\n", normalSecondsPerUpdate));
+        Log.i(App.TAG, String.format("timeElapsedSeconds = %.4f\n", timeElapsedSeconds));
 
         newLen = fullText.length();
         if (newLen < prevLen) {
@@ -315,7 +315,7 @@ public class TranscribeActivity extends AppCompatActivity {
 
         float lettersPerSec;
         if (newLen == prevLen) {
-            Log.i("UHO_Transcribe", String.format("newLen = prevLen\n", timeElapsedSeconds));
+            Log.i(App.TAG, String.format("newLen = prevLen\n", timeElapsedSeconds));
             lettersPerSec = maxLettersPerSecond;
         }
         else {
@@ -323,12 +323,12 @@ public class TranscribeActivity extends AppCompatActivity {
             //secondsPerLetter = Math.min(maxSecondsPerLetter, secondsPerLetter);	// in [sec]
             secondsPerLetter = Math.clamp(secondsPerLetter, minSecondsPerLetter, maxSecondsPerLetter);	// in [sec]
             lettersPerSec = 1.0f / secondsPerLetter;
-            Log.i("UHO_Transcribe", String.format("lettersPerSec = %.3f\n", lettersPerSec));
+            Log.i(App.TAG, String.format("lettersPerSec = %.3f\n", lettersPerSec));
         }
 
         //int letterIncrement = (int)ceil(timeElapsedSeconds * lettersPerSec);
         float letterIncrement = timeElapsedSeconds * lettersPerSec;
-        //Log.i("UHO_Transcribe", "letterIncrement = " + letterIncrement);
+        //Log.i(App.TAG, "letterIncrement = " + letterIncrement);
 
         endIndex += letterIncrement;
         if (endIndex >= (float)newLen) {
@@ -363,7 +363,7 @@ public class TranscribeActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        Log.i("UHO_Transcribe", "[TranscribeActivity] onDestroy called");
+        Log.i(App.TAG, "[TranscribeActivity] onDestroy called");
         super.onDestroy();
         viewModel.setMainCallback(null);
 
@@ -421,7 +421,7 @@ public class TranscribeActivity extends AppCompatActivity {
         }
 
         if((runCount % showFrequency) == 0) {
-            Log.i("UHO_Transcribe", "Launching review dialog");
+            Log.i(App.TAG, "Launching review dialog");
             ReviewManager manager = ReviewManagerFactory.create(this);
 
             Task<ReviewInfo> request = manager.requestReviewFlow();
@@ -540,7 +540,7 @@ public class TranscribeActivity extends AppCompatActivity {
                     dhPrev = dh;
                     //scaleGestureDetector.onTouchEvent(motionEvent);
                     //onTouchPinch(motionEvent);
-                    //Log.i("UHO_Transcribe", String.format("pinchFactor = %.2f", pinchFactor));
+                    //Log.i(App.TAG, String.format("pinchFactor = %.2f", pinchFactor));
                 }
 
 
@@ -575,7 +575,7 @@ public class TranscribeActivity extends AppCompatActivity {
             float decreaseScaleUpdate = 0.85f;//0.8f;
 
             public void precisionOnScale(float scale) {
-                Log.i("UHO_Transcribe", String.format("Scale factor %.5f detected", scale));
+                Log.i(App.TAG, String.format("Scale factor %.5f detected", scale));
 
                 scaleAtUpdateFont = scaleAtUpdateFont * scale;
                 if(scaleAtUpdateFont >= increaseScaleUpdate) {
@@ -671,7 +671,7 @@ public class TranscribeActivity extends AppCompatActivity {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         // this callback gets called after requesting microphone permission
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        Log.i("UHO_Transcribe", String.format("Inside onRequestPermissionsResult with code %d", requestCode));
+        Log.i(App.TAG, String.format("Inside onRequestPermissionsResult with code %d", requestCode));
 
         if(grantResults[0] == PackageManager.PERMISSION_GRANTED)
             runSpeechRecognition();
@@ -687,7 +687,7 @@ public class TranscribeActivity extends AppCompatActivity {
 
     boolean hasMicrophonePermission() {
         if(ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            Log.i("UHO_Transcribe", "Microphone permission already granted");
+            Log.i(App.TAG, "Microphone permission already granted");
             return true;
         }
 
@@ -730,7 +730,7 @@ public class TranscribeActivity extends AppCompatActivity {
         dlgAlert.setPositiveButton("OK", new DialogInterface.OnClickListener() {
             @Override
             public void onClick(DialogInterface dialog, int which) {
-                Log.i("UHO_Transcribe", "Requesting record audio permission");
+                Log.i(App.TAG, "Requesting record audio permission");
                 if(showSettings)
                     openSettings();
                 else

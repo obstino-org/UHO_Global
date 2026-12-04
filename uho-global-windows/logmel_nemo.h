@@ -23,9 +23,9 @@ public:
     int numFilters;
 
 #if defined(__ANDROID__)
-    LogMelNeMo(AAssetManager* manager, string melFiltersPath = "melfilters.bin", int numFilters = 80) {
+    LogMelNeMo(AAssetManager *manager, string melFiltersPath="melfilters.bin", int numFilters=80) {
 #elif defined(_WIN32)
-    LogMelNeMo(wstring melFiltersPath = L"melfilters.bin", int numFilters = 80) {
+        LogMelNeMo(wstring melFiltersPath=L"melfilters.bin", int numFilters=80) {
 #endif
         this->numFilters = numFilters;
 
@@ -40,9 +40,9 @@ public:
     // (!) MUST (!) return M by reference, because otherwise by returning matrix we get an exception
     // (issue is apparently related to Eigen's SIMD operations alignment)
 #if defined(__ANDROID__)
-    void readMelFilters(AAssetManager * manager, string path, Eigen::MatrixXf & M) {
+    void readMelFilters(AAssetManager *manager, string path, Eigen::MatrixXf& M) {
 #elif defined(_WIN32)
-    void readMelFilters(wstring path, Eigen::MatrixXf & M) {
+        void readMelFilters(wstring path, Eigen::MatrixXf& M) {
 #endif
 
         M.resize(257, numFilters);
@@ -67,7 +67,7 @@ public:
         }
     }
 
-    vector<vector<kiss_fft_cpx>> computeSTFT(vector<float>&x)
+    vector<vector<kiss_fft_cpx>> computeSTFT(vector<float>& x)
     {
         vector<vector<kiss_fft_cpx>> output;
 
@@ -92,7 +92,7 @@ public:
             kiss_fftr(config, frame.data(), out);
 
             vector<kiss_fft_cpx> v_out;
-            for (int j = 0; j < N_FFT / 2 + 1 /*frame.size()*/; j++)
+            for (int j = 0; j < N_FFT/2 + 1 /*frame.size()*/; j++)
                 v_out.push_back(out[j]);
             output.push_back(v_out);
             kiss_fftr_free(out);
@@ -102,7 +102,7 @@ public:
         return output;
     }
 
-    vector <vector<float>> computeMagnitudeSquared(vector<vector<kiss_fft_cpx>>&stft) {
+    vector <vector<float>> computeMagnitudeSquared(vector<vector<kiss_fft_cpx>>& stft) {
         vector <vector<float>> out;
         if (!stft.size())
             return out;
@@ -118,7 +118,7 @@ public:
         return out;
     }
 
-    vector<vector<float>> transpose(vector<vector<float>>&mel)
+    vector<vector<float>> transpose(vector<vector<float>>& mel)
     {
         vector<vector<float>> mel_T;
         if (!mel.size())
@@ -169,7 +169,7 @@ public:
         return out;
     }
 
-    void toMatrix(vector <vector<float>> v, Eigen::MatrixXf & out) {
+    void toMatrix(vector <vector<float>> v, Eigen::MatrixXf& out) {
         if (!v.size())
             return;
 
@@ -180,7 +180,7 @@ public:
         }
     }
 
-    void normalize(Eigen::MatrixXf mat, Eigen::MatrixXf & mels) {
+    void normalize(Eigen::MatrixXf mat, Eigen::MatrixXf& mels) {
         mels = mat;
 
         int n_mel = mat.cols();
@@ -214,7 +214,7 @@ public:
     }
 
     // Based on the approach taken by https://github.com/istupakov/onnx-asr/blob/main/preprocessors/nemo.py
-    vector<float> computeLogMel(vector<float>&x, bool normalizeFeatures = true, bool transpose = true)
+    vector<float> computeLogMel(vector<float>& x, bool normalizeFeatures=true, bool transpose=true)
     {
         float logGuardConst = pow(2.0f, -24);
         vector<vector<kiss_fft_cpx>> stft1 = computeSTFT(x);

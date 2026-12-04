@@ -103,6 +103,7 @@ vector<float> readWaveAsset(AAssetManager *manager, char *assetFileName) {
     for(int i = 0; i < vSize; i++)
         ret.push_back((float)v[i] / 32768.0f);
 
+    AAsset_close(asset);
     return ret;
 }
 #endif
@@ -112,7 +113,7 @@ public:
 #if defined(__ANDROID__)
     float captureStepSeconds = 0.6f; //0.75f;    // every captureStepSeconds, obtain new audio
     float captureWindowSeconds = 5.0f;//5.0f; //6.0f; // speech recognition audio buffer size
-    float enduringSilenceCount = 2.0f;  // in TranscribeActivity, this many seconds need to be silent to print empty line
+    float enduringSilenceCount = 2.0f;  // this many seconds need to be silent to print empty line
     float overlapTextWindow = 0.5f; // 2.0f // longest segment length that will be aligned (larger value corrects more text from past)
 
     float audioPaddingTime = 0.5f;   // how much audio will be padded on left and right
@@ -192,6 +193,8 @@ public:
 
     void NeMoStopFeed() {
         stopLooperThread = true;
+        if (looperThread.joinable())
+            looperThread.join();
     }
 
     void NeMoPauseResume(bool pause) {
@@ -319,6 +322,8 @@ public:
         // TEST CODE END
 
         // erase last "optimalShift" entries
+        optimalShift = std::min(optimalShift, (int)fullTextOut.timestamps.size());
+        optimalShift = std::min(optimalShift, (int)fullTextOut.words.size());
         fullTextOut.timestamps.erase(fullTextOut.timestamps.end() - optimalShift, fullTextOut.timestamps.end());
         fullTextOut.words.erase(fullTextOut.words.end() - optimalShift, fullTextOut.words.end());
 
@@ -391,6 +396,11 @@ public:
         float lastSilenceTime = 0.0f;
         bool prevSilence = true;	// TODO mismatch: on windows it was "false"
 
+        // VAD & audio history vectors
+        vector<bool> vadOutPrev;    // previous vad out (non-dilated)
+        vector<bool> vadOutPrevDilated;    // previous vad out (dilated)
+        vector<float> prevAudioChunk((int)(captureStepSeconds * 16000.0f));
+
         shared_ptr<SimpleSpeakerChangeDetection> spkChgDetector;
         if(experimental) {
 #if defined(__ANDROID__)
@@ -433,7 +443,7 @@ public:
 
             if(pauseLooperThread == true) {
 #if defined(__ANDROID__)
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[inferenceLoopASR] std::this_thread::sleep_for");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[inferenceLoopASR] std::this_thread::sleep_for");
 #endif
                 std::this_thread::sleep_for(std::chrono::milliseconds(500));
                 timer0 = chrono::high_resolution_clock::now();
@@ -471,8 +481,6 @@ public:
             }
 
             int numPrevCopy = 0;
-            static vector<bool> vadOutPrev;    // previous vad out (non-dilated)
-            static vector<bool> vadOutPrevDilated;    // previous vad out (dilated)
             vector<bool> vadOutDilated;
             vadOutDilated.insert(vadOutDilated.end(), vadOutPrev.begin(), vadOutPrev.end());
             vadOutDilated.insert(vadOutDilated.end(), vadOut.begin(), vadOut.end());
@@ -492,7 +500,6 @@ public:
             vector<float> prevFullAudio = fullAudio;
             vector<float> newAudio;
 
-            static vector<float> prevAudioChunk((int)(captureStepSeconds * 16000.0f));
             {
                 int from = std::max((int)prevAudioChunk.size() - numPrevCopy*vadChunkSize, 0);
                 int to = (int)prevAudioChunk.size();
@@ -522,7 +529,7 @@ public:
                         wstring& lastWord = wlFullText.words.back();
                         if (lastWord.back() != L'*') {
 #if defined(__ANDROID__)
-                            __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "adding newline!");
+                            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "adding newline!");
 #endif
                             lastWord.push_back(L'*');
                         }
@@ -532,14 +539,14 @@ public:
 
                 if (prevSilence == false) {
 #if defined(__ANDROID__)
-                    __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "decoding last word, though no new speech in this chunk");
+                    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "decoding last word, though no new speech in this chunk");
 #endif
                     //wprintf(L"decoding last word, though no new speech in this chunk\n");
                     prevSilence = true;
                 }
                 else {
 #if defined(__ANDROID__)
-                    __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "continuing, no new speech in this chunk");
+                    __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "continuing, no new speech in this chunk");
 #endif
                     fTextCallback(wlFullText.toString(false)); // print, but now include last word (false param)
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -579,21 +586,22 @@ public:
             auto t1 = chrono::high_resolution_clock::now();
 
 #if defined(__ANDROID__)
-            __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "model.forward took %lld ms", chrono::duration_cast<chrono::milliseconds>(t1-t0).count());
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "model.forward took %lld ms", chrono::duration_cast<chrono::milliseconds>(t1-t0).count());
 #endif
 
             NeMoInference::WordLevelOutput wlOut = model.convertTokensToWords(modelOut);
 
 #if defined(__ANDROID__)
-            //__android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "wlOut: %S", wlOut.toString(false).c_str());
+            //__android_log_print(ANDROID_LOG_INFO, LOG_TAG, "wlOut: %S", wlOut.toString(false).c_str());
 #elif defined(_WIN32)
             // DEBUG OUTPUT
-            //wcout << L"wlOut = \"" << wlOut.toString() << L"\"" << endl;
-            //wcout << L"wlOut timestamps:\n" << wlOut.toStringTimestamps() << endl;
-            //for (int i = 0; i < modelOut.rawOutTokens.size(); i++) {
-            //    wprintf(L"%i ", modelOut.rawOutTokens[i]);
-            //}
-            //wprintf(L"\n");
+            wcout << L"wlOut = \"" << wlOut.toString() << L"\"" << endl;
+            wcout << L"wlOut timestamps:\n" << wlOut.toStringTimestamps() << endl;
+            for (int i = 0; i < modelOut.rawOutTokens.size(); i++) {
+                wprintf(L"%i ", modelOut.rawOutTokens[i]);
+            }
+
+            wprintf(L"\n");
 #endif
 
             /*float vadFirstSilenceTime = audioPaddingTime;
@@ -606,7 +614,7 @@ public:
                     break;
                 vadFirstSilenceTime += 0.020f;
             }
-            __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[NEMO_REALFEED] firstSilenceTime = %.2f\n", vadFirstSilenceTime);
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[NEMO_REALFEED] firstSilenceTime = %.2f\n", vadFirstSilenceTime);
              */
 
             NeMoInference::WordLevelOutput wlMod = NeMoInference::WordLevelOutput(unspacedText);
@@ -622,7 +630,7 @@ public:
                     //}
                 }
 #if defined(_WIN32)
-                //wcout << L"wlOut MODIFIED timestamps:\n" << wlOut.toStringTimestamps() << endl;
+                wcout << L"wlOut MODIFIED timestamps:\n" << wlOut.toStringTimestamps() << endl;
 #endif
             }
 
@@ -659,19 +667,19 @@ public:
             bool removeLast = false;
             if (removeUnfinishedWord && vadLastSilenceTime < 0.1f && !wlMod.words.empty() && prevSilence == false) {
 #if defined(__ANDROID__)
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "Removing last word. lastSilenceTime = %.2f", modelOut.lastSilenceTime);
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Removing last word. lastSilenceTime = %.2f", modelOut.lastSilenceTime);
 #elif defined(_WIN32)
                 wprintf(L"Removing last word. lastSilenceTime = %.2f\n", vadLastSilenceTime);//modelOut.lastSilenceTime);
 #endif
                 removeLast = true;
             }
 
-            /*__android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[ALIGNING]");
+            /*__android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[ALIGNING]");
             for (int i = 0; i < wlFullText.words.size(); i++)
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[ALIGNING]\twlFullText[%i] @t=%.3f: %S", i, wlFullText.timestamps[i], wlFullText.words[i].c_str());
-            __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[ALIGNING] WITH:");
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[ALIGNING]\twlFullText[%i] @t=%.3f: %S", i, wlFullText.timestamps[i], wlFullText.words[i].c_str());
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[ALIGNING] WITH:");
             for (int i = 0; i < wlMod.words.size(); i++)
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[ALIGNING]\twlMod[%i] @t=%.3f: %S", i, wlMod.timestamps[i], wlMod.words[i].c_str());
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[ALIGNING]\twlMod[%i] @t=%.3f: %S", i, wlMod.timestamps[i], wlMod.words[i].c_str());
             */
 
             /*
@@ -689,9 +697,9 @@ public:
             for (int i = 0; i < wlFullText.words.size(); i++)
                 wprintf(L"\twlFullText_RES[%i] @t=%.3f: %s\n", i, wlFullText.timestamps[i], wlFullText.words[i].c_str());
             wprintf(L"\n");*/
-            /*__android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[ALIGNING] RESULT:");
+            /*__android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[ALIGNING] RESULT:");
             for (int i = 0; i < wlFullText.words.size(); i++)
-                __android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "[ALIGNING] \twlFullText_RES[%i] @t=%.3f: %S\n", i, wlFullText.timestamps[i], wlFullText.words[i].c_str());
+                __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "[ALIGNING] \twlFullText_RES[%i] @t=%.3f: %S\n", i, wlFullText.timestamps[i], wlFullText.words[i].c_str());
             */
 
             // ##################  SPEAKER CHANGE DETECTION ####################
@@ -710,15 +718,13 @@ public:
 #endif
             timer0 = chrono::high_resolution_clock::now();
 
-            //__android_log_print(ANDROID_LOG_INFO, "UHO_Transcribe", "full text: %S", wlFullText.toString(removeLast).c_str());
+            //__android_log_print(ANDROID_LOG_INFO, LOG_TAG, "full text: %S", wlFullText.toString(removeLast).c_str());
 
             fTextCallback(wlFullText.toString(removeLast));
         }
 
         fTextCallback(L"");
-
         setInferenceReady(false);
-        looperThread.detach();
 #if defined(_WIN32)
         wprintf(L"Out of loop\n");
 #endif
